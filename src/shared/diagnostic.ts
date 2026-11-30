@@ -6,7 +6,7 @@ export type DiagQuestion = {
   question: string; figure: string | null; choices: DiagChoice[]; correctIndex: number;
 };
 export type DiagData = {
-  version: number; grade: number; title: string; durationMin: number; source: string;
+  version: number; grade: number; keyTopics: string[]; title: string; durationMin: number; source: string;
   errorTypes: Record<string, { name: string; kind: ErrKind; desc: string }>;
   topics: Record<string, { name: string; tip: string }>;
   confidenceLevels: string[]; difficultyWeights: Record<string, number>; questions: DiagQuestion[];
@@ -77,7 +77,7 @@ export function analyse(d: DiagData, answers: Record<number, DiagAnswer>) {
     { label: 'Если закрыть неверные правила', score: right + careless.length + rule },
     { label: 'Если разобрать понятия и пропуски', score: N },
   ].map((s) => ({ ...s, pct: Math.round(100 * s.score / N) }));
-  const key = ['div', 'frac', 'dec', 'alg', 'word'];
+  const key = d.keyTopics;
   const kt = rows.filter((r) => key.includes(r.topic)).reduce((s, r) => s + W(r.diff), 0);
   const kg = rows.filter((r) => key.includes(r.topic) && r.ok).reduce((s, r) => s + W(r.diff), 0);
   const ready = Math.round(100 * kg / kt);
@@ -87,3 +87,15 @@ export function analyse(d: DiagData, answers: Record<number, DiagAnswer>) {
     conf, style, sureShare: Math.round(100 * sureShare), topics, top3, errs, steps, ready, rows, minutes: Math.max(1, Math.round(rows.reduce((s, r) => s + r.sec, 0) / 60)),
   };
 }
+
+export const tutorPlan = (rep: Report) => {
+  const idx = 0.5 * rep.acc + 0.5 * rep.ready;
+  const perWeek = idx >= 80 ? 2 : idx >= 65 ? 3 : idx >= 50 ? 4 : 5;
+  const plans: Record<number, { title: string; text: string; lessons: string[]; horizon: string }> = {
+    2: { title: 'Поддерживающий режим', text: 'База крепкая. Репетитор закрепит слабые места и добавит задачи повышенной сложности, чтобы результат не просел.', lessons: ['Занятие 1: разбор ошибок из отчёта', 'Занятие 2: задачи повышенной сложности и мини-тест'], horizon: 'ориентир: 3–4 недели до стабильного результата' },
+    3: { title: 'Спокойный темп', text: 'Есть темы, которые тянут результат вниз. С репетитором их можно закрыть без перегрузки.', lessons: ['Занятие 1: новая тема из отчёта с разбором ошибок', 'Занятие 2: практика и закрепление', 'Занятие 3: смешанные задачи и мини-тест'], horizon: 'ориентир: 4–6 недель' },
+    4: { title: 'Усиленный режим', text: 'Пробелов заметно больше, чем невнимательных ошибок. Нужна регулярная работа с репетитором, иначе они будут накапливаться.', lessons: ['Занятия 1–2: разбор слабых тем с нуля', 'Занятие 3: практика и работа над ошибками', 'Занятие 4: повторение и контрольный мини-тест'], horizon: 'ориентир: 6–8 недель' },
+    5: { title: 'Интенсивный режим', text: 'Базовые правила пока не закреплены. Лучше заняться этим сейчас, пока пробелы не стали мешать в следующем классе.', lessons: ['Занятия 1–3: опорные темы по порядку', 'Занятие 4: практика и работа над ошибками', 'Занятие 5: повторение и контрольный мини-тест'], horizon: 'ориентир: 2–3 месяца' },
+  };
+  return { perWeek, ...plans[perWeek] };
+};

@@ -5,6 +5,7 @@ import type { DiagData } from '../../shared/diagnostic';
 export const DIAG5: DiagData = {
  "version": 1,
  "grade": 5,
+ "keyTopics": ["div", "frac", "dec", "alg", "word"],
  "title": "Диагностика знаний, 5 класс",
  "durationMin": 27,
  "source": "Типовая учебная программа «Математика» 5–6 кл., Приложение 52 к приказу МП РК от 16.09.2022 № 399",

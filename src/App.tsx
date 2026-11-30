@@ -14,6 +14,7 @@ const StudentLoginPage = lazy(() => import('./components/AuthPages').then((modul
 const AdminLoginPage = lazy(() => import('./components/AuthPages').then((module) => ({ default: module.AdminLoginPage })));
 const UserPortalPage = lazy(() => import('./components/AuthPages').then((module) => ({ default: module.UserPortalPage })));
 const PublicTest = lazy(() => import('./components/PublicTest'));
+const DiagnosticReportPage = lazy(() => import('./components/DiagnosticReportPage'));
 const SharedBoardPage = lazy(() => import('./components/SharedBoardPage'));
 const LessonRoom = lazy(() => import('./components/LessonRoom'));
 const TrialBooking = lazy(() => import('./components/TrialBooking'));
@@ -250,6 +251,9 @@ export default function App() {
   }
   if (window.location.pathname === '/career' || window.location.pathname === '/career/') {
     return withPageLoading(<CareerTest />);
+  }
+  if (window.location.pathname.startsWith('/report/')) {
+    return withPageLoading(<DiagnosticReportPage />);
   }
   if (window.location.pathname === '/test' || window.location.pathname.startsWith('/test/')) {
     return withPageLoading(<PublicTest />);

@@ -1425,6 +1425,20 @@ app.post('/api/public/test-leads', async (req, res) => {
   }
 });
 
+app.get('/api/public/diag-report/:shareId', async (req, res) => {
+  try {
+    const id = String(req.params.shareId || '');
+    if (!/^[a-z0-9]{12,24}$/.test(id)) return res.status(404).json({ error: 'Отчёт не найден.' });
+    const lead = (await readTestLeads()).find((item) => item.shareId === id);
+    if (!lead?.answers?.length) return res.status(404).json({ error: 'Отчёт не найден.' });
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    return res.json({ grade: lead.grade, createdAt: lead.finishedAt, answers: lead.answers });
+  } catch (error) {
+    console.error('[StudyTask] diag report read failed:', error);
+    return res.status(500).json({ error: 'Не удалось загрузить отчёт.' });
+  }
+});
+
 app.post('/api/public/test-leads/:id/result', async (req, res) => {
   try {
     const score = Number(req.body?.score);
@@ -1436,6 +1450,11 @@ app.post('/api/public/test-leads/:id/result', async (req, res) => {
       const raw = JSON.stringify(req.body.diagnostic);
       if (raw.length <= 6000) diagnostic = JSON.parse(raw);
     }
+    const shareId = typeof req.body?.shareId === 'string' && /^[a-z0-9]{12,24}$/.test(req.body.shareId) ? req.body.shareId : '';
+    const answers = Array.isArray(req.body?.answers) && req.body.answers.length <= 60
+      ? req.body.answers.map((x) => ({ id: Number(x?.id), pick: Number(x?.pick), conf: ['sure', 'doubt', 'guess'].includes(x?.conf) ? x.conf : 'guess', sec: Math.max(0, Math.min(600, Math.round(Number(x?.sec) || 0))) }))
+        .filter((x) => Number.isInteger(x.id) && Number.isInteger(x.pick) && x.pick >= -1 && x.pick <= 7)
+      : null;
     let leadForNotice = null;
     const found = await mutateTestLeads((leads) => {
       const lead = leads.find((item) => item.id === req.params.id);
@@ -1447,6 +1466,7 @@ app.post('/api/public/test-leads/:id/result', async (req, res) => {
       lead.missedTopics = missedTopics;
       lead.finishedAt = new Date().toISOString();
       if (diagnostic) lead.diagnostic = diagnostic;
+      if (shareId && answers?.length && !lead.shareId && !leads.some((item) => item.shareId === shareId)) { lead.shareId = shareId; lead.answers = answers; }
       if (!wasFinished) leadForNotice = { ...lead };
       return true;
     });
@@ -2046,6 +2066,41 @@ app.get('/api/admin/payment-cancellations', requireAdmin, async (_req, res) => {
     }
     res.json(out);
   } catch (error) { res.status(500).json({ error: error.message || 'Не удалось загрузить отмены занятий.' }); }
+});
+
+/* Зарплата преподавателя: проведённые занятия за месяц × ставка. Для каждой даты+времени учитывается последняя отметка. */
+const TEACHER_LESSON_RATE = 2000;
+app.get('/api/admin/teacher-payroll/:teacherId', requireAdmin, async (req, res) => {
+  try {
+    await refreshAccounts();
+    const teacher = accounts.find((account) => account.id === req.params.teacherId && account.role === 'teacher');
+    if (!teacher) return res.status(404).json({ error: 'Преподаватель не найден.' });
+    const nowAstana = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString();
+    const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(req.query.month || '')) ? String(req.query.month) : nowAstana.slice(0, 7);
+    const students = accounts.filter((account) => account.role === 'student' && account.teacherId === teacher.id);
+    const rows = [];
+    let held = 0; let cancelled = 0;
+    for (const student of students) {
+      const latest = new Map();
+      for (const entry of await readStudentLessonHistory(student.id)) {
+        if (typeof entry.attendance !== 'boolean' || !entry.date || !entry.time || !String(entry.date).startsWith(month)) continue;
+        const key = `${entry.date}T${entry.time}`;
+        const known = latest.get(key);
+        if (!known || String(entry.createdAt || '') > String(known.createdAt || '')) latest.set(key, entry);
+      }
+      let studentHeld = 0; let studentCancelled = 0;
+      for (const entry of latest.values()) {
+        if (entry.attendance === true || entry.counted === true) studentHeld += 1; else studentCancelled += 1;
+      }
+      held += studentHeld; cancelled += studentCancelled;
+      rows.push({ id: student.id, name: `${student.firstName} ${student.lastName}`.trim(), studentClass: student.studentClass || '', withdrawn: student.status === 'withdrawn', held: studentHeld, cancelled: studentCancelled, amount: studentHeld * TEACHER_LESSON_RATE });
+    }
+    const activeStudents = students.filter((student) => student.status !== 'withdrawn').length;
+    const withdrawnThisMonth = students.filter((student) => student.status === 'withdrawn' && String(student.withdrawnAt || '').slice(0, 7) === month).length;
+    const withdrawnTotal = students.filter((student) => student.status === 'withdrawn').length;
+    rows.sort((a, b) => b.held - a.held || a.name.localeCompare(b.name, 'ru'));
+    res.json({ teacher: { id: teacher.id, name: `${teacher.firstName} ${teacher.lastName}`.trim() }, month, rate: TEACHER_LESSON_RATE, activeStudents, withdrawnThisMonth, withdrawnTotal, held, hours: held, cancelled, amount: held * TEACHER_LESSON_RATE, students: rows.filter((row) => row.held || row.cancelled || !row.withdrawn) });
+  } catch (error) { res.status(500).json({ error: error.message || 'Не удалось посчитать зарплату.' }); }
 });
 
 /* ───── Привязка аккаунта преподавателя к админу (сайт и Telegram Mini App) ───── */

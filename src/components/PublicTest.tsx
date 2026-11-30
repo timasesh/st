@@ -7,9 +7,8 @@ import { ALL_GRADES, DIFFICULTY, PUBLIC_TESTS, PublicQuestion, isGradeAvailable,
 import { whatsappUrl } from '../constants';
 import { Rich, TestVisual } from './TestVisual';
 import { getAttribution } from '../shared/attribution';
-import DiagnosticGrade5 from './DiagnosticGrade5';
-
-const DIAGNOSTIC_GRADES = [5];
+import DiagnosticTest from './DiagnosticTest';
+import { DIAGNOSTICS, hasDiagnostic } from '../data/diagnostics';
 
 type Stage = 'pick' | 'intro' | 'quiz' | 'result';
 type Prepared = PublicQuestion & { order: number[]; correct: number };
@@ -60,7 +59,7 @@ export default function PublicTest() {
   const [leadId, setLeadId] = useState<string | null>(null);
   const [showSolutions, setShowSolutions] = useState(false);
   const [runKey, setRunKey] = useState(0);
-  const isDiag = grade !== null && DIAGNOSTIC_GRADES.includes(grade);
+  const isDiag = grade !== null && hasDiagnostic(grade);
 
   useEffect(() => { document.title = 'Тест по математике 5–11 класс — Study Task'; }, []);
   useEffect(() => { window.scrollTo({ top: 0 }); }, [stage, index]);
@@ -77,7 +76,7 @@ export default function PublicTest() {
   const begin = () => {
     if (!grade) return;
     setRunKey((k) => k + 1);
-    if (DIAGNOSTIC_GRADES.includes(grade)) { setStage('quiz'); return; }
+    if (hasDiagnostic(grade)) { setStage('quiz'); return; }
     const prepared = prepare(grade);
     setQuestions(prepared);
     setAnswers(Array(prepared.length).fill(null));
@@ -157,7 +156,7 @@ export default function PublicTest() {
       </header>
 
       <main className="mx-auto max-w-3xl px-5 pb-16">
-        {isDiag && stage === 'quiz' && <DiagnosticGrade5 key={runKey} leadId={leadId} onRestart={() => void start(true)} />}
+        {isDiag && stage === 'quiz' && <DiagnosticTest key={runKey} data={DIAGNOSTICS[grade!]} leadId={leadId} onRestart={() => void start(true)} />}
         <AnimatePresence mode="wait">
           {stage === 'pick' && (
             <motion.section key="pick" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="space-y-8 pt-4">
@@ -189,7 +188,7 @@ export default function PublicTest() {
                 <p className="text-sm font-extrabold uppercase tracking-wide text-primary">{grade} класс</p>
                 <h1 className="font-display text-3xl font-extrabold text-navy sm:text-4xl">{isDiag ? 'Диагностика знаний' : 'Тест по математике'}</h1>
                 {isDiag
-                  ? <p className="text-muted">23 вопроса, около 30 минут. Это не просто «верно или неверно»: в конце вы получите подробный отчёт.</p>
+                  ? <p className="text-muted">{DIAGNOSTICS[grade!].questions.length} вопросов, около {DIAGNOSTICS[grade!].durationMin} минут. Это не просто «верно или неверно»: в конце вы получите подробный отчёт.</p>
                   : <p className="text-muted">10 вопросов с вариантами ответа. Они становятся сложнее от первого к последнему, а часть задач с рисунками и диаграммами. После каждого ответа покажем разбор. Калькулятор не нужен — считай в уме или на бумаге.</p>}
               </div>
               {isDiag ? (
