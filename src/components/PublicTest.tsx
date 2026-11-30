@@ -7,6 +7,9 @@ import { ALL_GRADES, DIFFICULTY, PUBLIC_TESTS, PublicQuestion, isGradeAvailable,
 import { whatsappUrl } from '../constants';
 import { Rich, TestVisual } from './TestVisual';
 import { getAttribution } from '../shared/attribution';
+import DiagnosticGrade5 from './DiagnosticGrade5';
+
+const DIAGNOSTIC_GRADES = [5];
 
 type Stage = 'pick' | 'intro' | 'quiz' | 'result';
 type Prepared = PublicQuestion & { order: number[]; correct: number };
@@ -56,6 +59,8 @@ export default function PublicTest() {
   const [sending, setSending] = useState(false);
   const [leadId, setLeadId] = useState<string | null>(null);
   const [showSolutions, setShowSolutions] = useState(false);
+  const [runKey, setRunKey] = useState(0);
+  const isDiag = grade !== null && DIAGNOSTIC_GRADES.includes(grade);
 
   useEffect(() => { document.title = 'Тест по математике 5–11 класс — Study Task'; }, []);
   useEffect(() => { window.scrollTo({ top: 0 }); }, [stage, index]);
@@ -71,6 +76,8 @@ export default function PublicTest() {
   };
   const begin = () => {
     if (!grade) return;
+    setRunKey((k) => k + 1);
+    if (DIAGNOSTIC_GRADES.includes(grade)) { setStage('quiz'); return; }
     const prepared = prepare(grade);
     setQuestions(prepared);
     setAnswers(Array(prepared.length).fill(null));
@@ -89,6 +96,7 @@ export default function PublicTest() {
     if (problem) { if (prefixOk(phone)) setFormError(problem); return; }
     setFormError('');
     setSending(true);
+    setLeadId(null);
     try {
       const response = await fetch('/api/public/test-leads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: cleanName, phone: digits, grade, attribution: getAttribution() }) });
       const data = await response.json().catch(() => ({}));
@@ -149,6 +157,7 @@ export default function PublicTest() {
       </header>
 
       <main className="mx-auto max-w-3xl px-5 pb-16">
+        {isDiag && stage === 'quiz' && <DiagnosticGrade5 key={runKey} leadId={leadId} onRestart={() => void start(true)} />}
         <AnimatePresence mode="wait">
           {stage === 'pick' && (
             <motion.section key="pick" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="space-y-8 pt-4">
@@ -178,14 +187,24 @@ export default function PublicTest() {
             <motion.section key="intro" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="clay-card mt-4 space-y-6 p-7 sm:p-10">
               <div className="space-y-2">
                 <p className="text-sm font-extrabold uppercase tracking-wide text-primary">{grade} класс</p>
-                <h1 className="font-display text-3xl font-extrabold text-navy sm:text-4xl">Тест по математике</h1>
-                <p className="text-muted">10 вопросов с вариантами ответа. Они становятся сложнее от первого к последнему, а часть задач с рисунками и диаграммами. После каждого ответа покажем разбор. Калькулятор не нужен — считай в уме или на бумаге.</p>
+                <h1 className="font-display text-3xl font-extrabold text-navy sm:text-4xl">{isDiag ? 'Диагностика знаний' : 'Тест по математике'}</h1>
+                {isDiag
+                  ? <p className="text-muted">23 вопроса, около 30 минут. Это не просто «верно или неверно»: в конце вы получите подробный отчёт.</p>
+                  : <p className="text-muted">10 вопросов с вариантами ответа. Они становятся сложнее от первого к последнему, а часть задач с рисунками и диаграммами. После каждого ответа покажем разбор. Калькулятор не нужен — считай в уме или на бумаге.</p>}
               </div>
+              {isDiag ? (
+                <ul className="grid gap-3 sm:grid-cols-2">
+                  {[['Типы ошибок', 'невнимательность или пробел в знании'], ['Стиль решения', 'скорость, уверенность, внимательность'], ['Карта тем', 'что идёт хорошо, а что нет'], ['Три точки роста', 'и план на неделю для родителей']].map(([a, b]) => (
+                    <li key={a} className="rounded-2xl border-2 border-border bg-primary-light px-4 py-3"><p className="font-display text-lg font-extrabold text-navy">{a}</p><p className="text-xs font-bold text-muted">{b}</p></li>
+                  ))}
+                </ul>
+              ) : (
               <ul className="grid gap-3 sm:grid-cols-3">
                 {[['Лёгкие', '1–3'], ['Средние', '4–6'], ['Сложные', '7–10']].map(([a, b]) => (
                   <li key={a} className="rounded-2xl border-2 border-border bg-primary-light px-4 py-3 text-center"><p className="font-display text-lg font-extrabold text-navy">{a}</p><p className="text-xs font-bold text-muted">вопросы {b}</p></li>
                 ))}
               </ul>
+              )}
               <form noValidate onSubmit={(e) => { e.preventDefault(); void start(); }} className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <label className="block space-y-1.5">

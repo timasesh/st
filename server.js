@@ -1431,6 +1431,11 @@ app.post('/api/public/test-leads/:id/result', async (req, res) => {
     const total = Number(req.body?.total);
     if (!Number.isInteger(score) || !Number.isInteger(total) || total < 1 || total > 50 || score < 0 || score > total) return res.status(400).json({ error: 'Некорректный результат.' });
     const missedTopics = Array.isArray(req.body?.missedTopics) ? req.body.missedTopics.filter((topic) => typeof topic === 'string').slice(0, 12).map((topic) => topic.slice(0, 80)) : [];
+    let diagnostic = null;
+    if (req.body?.diagnostic && typeof req.body.diagnostic === 'object') {
+      const raw = JSON.stringify(req.body.diagnostic);
+      if (raw.length <= 6000) diagnostic = JSON.parse(raw);
+    }
     let leadForNotice = null;
     const found = await mutateTestLeads((leads) => {
       const lead = leads.find((item) => item.id === req.params.id);
@@ -1441,6 +1446,7 @@ app.post('/api/public/test-leads/:id/result', async (req, res) => {
       lead.total = total;
       lead.missedTopics = missedTopics;
       lead.finishedAt = new Date().toISOString();
+      if (diagnostic) lead.diagnostic = diagnostic;
       if (!wasFinished) leadForNotice = { ...lead };
       return true;
     });
@@ -1448,7 +1454,7 @@ app.post('/api/public/test-leads/:id/result', async (req, res) => {
     if (leadForNotice) {
       const l = leadForNotice;
       void crm.updateTestResult(l.id, { score: l.score, total: l.total, missedTopics: l.missedTopics, finishedAt: l.finishedAt }).catch((error) => console.warn('CRM test result:', error.message));
-      const msg = `📝 <b>Новое прохождение теста</b>\n\n👤 ${tgEsc(l.name)}\n🎓 ${l.grade} класс\n📞 +${tgEsc(l.phone)}\n✅ Результат: <b>${l.score} из ${l.total}</b>${l.missedTopics?.length ? `\n⚠️ Слабые темы: ${tgEsc(l.missedTopics.join(', '))}` : ''}`;
+      const msg = `📝 <b>Новое прохождение теста</b>\n\n👤 ${tgEsc(l.name)}\n🎓 ${l.grade} класс\n📞 +${tgEsc(l.phone)}\n✅ Результат: <b>${l.score} из ${l.total}</b>${l.missedTopics?.length ? `\n⚠️ Слабые темы: ${tgEsc(l.missedTopics.join(', '))}` : ''}${l.diagnostic ? `\n🧭 Стиль: ${tgEsc(l.diagnostic.style)} · внимательность ${Number(l.diagnostic.attention) || 0}% · готовность к 6 классу ${Number(l.diagnostic.ready) || 0}%` : ''}`;
       void identity.notifyAdmins(msg).catch((error) => console.warn('notify test lead:', error.message));
     }
     return res.json({ ok: true });
