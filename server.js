@@ -2035,7 +2035,7 @@ app.get('/api/admin/payment-cancellations', requireAdmin, async (_req, res) => {
         const known = latest.get(key);
         if (!known || String(entry.createdAt || '') > String(known.createdAt || '')) latest.set(key, entry);
       }
-      const list = [...latest.values()].filter((entry) => entry.attendance === false).map((entry) => ({ date: entry.date, time: entry.time, reason: entry.attendanceReason || '' }));
+      const list = [...latest.values()].filter((entry) => entry.attendance === false && entry.counted !== true).map((entry) => ({ date: entry.date, time: entry.time, reason: entry.attendanceReason || '' }));
       if (list.length) out[student.id] = list;
     }
     res.json(out);
@@ -2889,21 +2889,27 @@ app.post('/api/quiz-link/:storeId/:testId/:sig/submit', async (req, res) => {
 /* ───────── Отчёты преподавателя по занятиям ─────────
    Отчёт появляется за 5 минут до конца занятия и висит, пока преподаватель его не заполнит.
    Заполненный отчёт — это запись в истории занятий ученика (её видят родитель и ученик). */
+/* counted: true — причина неуважительная, урок засчитывается как проведённый (списывается из оплаты);
+   counted: false — уважительная причина, урок не засчитывается. */
 const REPORT_ABSENCE_REASONS = [
-  'Ученик заранее отменил занятие',
-  'Родитель отменил занятие',
-  'Ученик заболел',
-  'Ученик не вышел на связь (без предупреждения)',
-  'Ученик опоздал, занятие не состоялось',
-  'Семейные обстоятельства',
-  'Школьные мероприятия, экзамен или олимпиада',
-  'Каникулы или поездка',
-  'Технические проблемы у ученика (интернет, устройство)',
-  'Занятие перенесено на другое время',
-  'Технические проблемы у преподавателя',
-  'Болезнь преподавателя',
-  'Занятие отменено школой',
-  'Другая причина',
+  { label: 'Ученик заранее отменил занятие (за 3 часа и больше)', counted: false },
+  { label: 'Родитель заранее отменил занятие', counted: false },
+  { label: 'Ученик заболел', counted: false },
+  { label: 'Семейные обстоятельства', counted: false },
+  { label: 'Школьные мероприятия, экзамен или олимпиада', counted: false },
+  { label: 'Каникулы или поездка (предупредили заранее)', counted: false },
+  { label: 'Технические проблемы у ученика (интернет, устройство)', counted: false },
+  { label: 'Занятие перенесено на другое время', counted: false },
+  { label: 'Технические проблемы у преподавателя', counted: false },
+  { label: 'Болезнь преподавателя', counted: false },
+  { label: 'Занятие отменено школой', counted: false },
+  { label: 'Другая уважительная причина', counted: false },
+  { label: 'Ученик забыл о занятии', counted: true },
+  { label: 'Ученик не вышел на связь (без предупреждения)', counted: true },
+  { label: 'Ученик опоздал, занятие не состоялось', counted: true },
+  { label: 'Ученик отменил в день занятия (менее чем за 3 часа)', counted: true },
+  { label: 'Ученик не захотел заниматься', counted: true },
+  { label: 'Другая неуважительная причина', counted: true },
 ];
 const LEGACY_ABSENCE_REASONS = ['Ученик отменил', 'Заболел', 'По собственной причине'];
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -2979,13 +2985,16 @@ app.post('/api/teacher/reports', async (req, res) => {
     if (!slot) return res.status(404).json({ error: 'Отчёт по этому занятию не найден: возможно, он уже заполнен.' });
     const entry = { id: crypto.randomUUID(), lessonId: slot.lessonId, date: slot.date, time: slot.time, studentName: slot.studentName, studentClass: slot.studentClass, homeworkGrade: '', topic: '', nextHomework: '', testGrade: '', attendance: b.attendance, attendanceReason: '', createdAt: new Date().toISOString(), reported: true, reportedBy: user.account.id };
     if (!b.attendance) {
-      if (![...REPORT_ABSENCE_REASONS, ...LEGACY_ABSENCE_REASONS].includes(b.reason)) return res.status(400).json({ error: 'Выберите причину отсутствия.' });
+      const found = REPORT_ABSENCE_REASONS.find((r) => r.label === b.reason);
+      if (!found && !LEGACY_ABSENCE_REASONS.includes(b.reason)) return res.status(400).json({ error: 'Выберите причину отсутствия.' });
       entry.attendanceReason = b.reason;
+      entry.counted = found ? found.counted : false; // неуважительная причина: урок считается проведённым
     } else {
       const topic = typeof b.topic === 'string' ? b.topic.trim() : '';
       const nextHomework = typeof b.nextHomework === 'string' ? b.nextHomework.trim() : '';
       if (!topic || topic.length > 200) return res.status(400).json({ error: 'Тема урока: от 1 до 200 символов.' });
       if (!nextHomework || nextHomework.length > 200) return res.status(400).json({ error: 'Д/З на следующее занятие: от 1 до 200 символов (если задания нет, напишите «Нет»).' });
+      entry.counted = true;
       entry.topic = topic; entry.nextHomework = nextHomework;
       if (!b.noHomeworkGrade) {
         const hw = percentOrNull(b.homeworkGrade);
@@ -3031,7 +3040,7 @@ app.get('/api/admin/teacher-reports/:studentId', requireAdmin, async (req, res) 
   try {
     const student = accounts.find((a) => a.id === req.params.studentId && a.role === 'student');
     if (!student) return res.status(404).json({ error: 'Ученик не найден.' });
-    const entries = (await readStudentLessonHistory(student.id)).map(({ id, date, time, attendance, attendanceReason, homeworkGrade, topic, nextHomework, testGrade, testSource, reported, createdAt }) => ({ id, date, time, attendance, attendanceReason, homeworkGrade, topic, nextHomework, testGrade, testSource: testSource || '', reported: !!reported, createdAt }));
+    const entries = (await readStudentLessonHistory(student.id)).map(({ id, date, time, attendance, attendanceReason, homeworkGrade, topic, nextHomework, testGrade, testSource, reported, counted, createdAt }) => ({ id, date, time, attendance, attendanceReason, homeworkGrade, topic, nextHomework, testGrade, testSource: testSource || '', reported: !!reported, counted: counted === undefined ? attendance !== false : !!counted, createdAt }));
     const pending = student.teacherId ? (await collectReportSlots(student.teacherId)).filter((s) => s.subjectId === student.id) : [];
     return res.json({ entries, pending });
   } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось загрузить отчёты ученика.' }); }
