@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, FileQuestion, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, FileQuestion, Link2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import MathText, { QuestionFigure } from '../shared/MathText';
 
 /* Вкладка «Тесты» преподавателя:
@@ -10,7 +10,7 @@ export type TestsLesson = { id: string; studentId?: string; day: number; hour: n
 export type StartTestArgs = { student: TestsPerson; kind: 'lesson_quiz' | 'quiz'; lesson?: TestsLesson; lessonDate?: string; deadlineAt?: string };
 
 type TeacherTest = {
-  id: string; kind: 'lesson_quiz' | 'quiz'; title: string; state: 'upcoming' | 'open' | 'completed' | 'expired' | 'skipped';
+  id: string; kind: 'lesson_quiz' | 'quiz'; linkPath?: string | null; title: string; state: 'upcoming' | 'open' | 'completed' | 'expired' | 'skipped';
   createdAt?: string; lessonId?: string | null; lessonDate?: string | null; lessonHour?: number | null; availableAt?: string; deadlineAt?: string;
   durationMinutes?: number; reason?: string; score?: number; total: number; submittedAt?: string; answers?: Array<number | number[]>;
   questions: Array<{ question: string; choices: string[]; correctIndex?: number; correctIndexes?: number[]; explanation?: string; figure?: string }>;
@@ -78,6 +78,13 @@ export default function TeacherTestsTab({ students, lessons, refreshKey, onStart
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState('');
+  const [copiedId, setCopiedId] = useState('');
+  const copyLink = async (t: { id: string; linkPath?: string | null }) => {
+    if (!t.linkPath) return;
+    const url = `${window.location.origin}${t.linkPath}`;
+    try { await navigator.clipboard.writeText(url); } catch { window.prompt('Скопируйте ссылку на тест:', url); }
+    setCopiedId(t.id); window.setTimeout(() => setCopiedId(''), 2000);
+  };
   const [editing, setEditing] = useState<Editing | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
@@ -201,6 +208,7 @@ export default function TeacherTestsTab({ students, lessons, refreshKey, onStart
               </>}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+            {t.linkPath && t.state !== 'skipped' && t.state !== 'expired' && <button type="button" onClick={() => void copyLink(t)} title="Личная ссылка ученика: тест можно пройти без входа, результат засчитается ему" className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100">{copiedId === t.id ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}{copiedId === t.id ? 'Скопировано' : 'Ссылка на тест'}</button>}
             {t.state !== 'skipped' && t.state !== 'completed' && <button type="button" onClick={() => startEdit(t)} className="inline-flex items-center gap-1 rounded-lg border border-primary/40 bg-primary-light px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary hover:text-white"><Pencil className="h-3.5 w-3.5" />Редактировать</button>}
             {t.state !== 'skipped' && <button type="button" onClick={() => setOpenId(open ? '' : t.id)} className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-bold text-muted hover:bg-primary-light">{t.state === 'completed' ? 'Разбор' : 'Вопросы'}<ChevronDown className={`h-3.5 w-3.5 transition ${open ? 'rotate-180' : ''}`} /></button>}
             </div>

@@ -4,7 +4,7 @@ import {
   Minus, MousePointer2, PaintBucket, PenLine, Plus, Redo2, Scissors, Share2, Square, Triangle, Circle, Trash2, Type, Undo2, Users, X, ZoomIn, ZoomOut,
   ChevronDown, FolderOpen,
 } from 'lucide-react';
-import { MaterialsPanel, MaterialPreview, fetchMaterials, makeVideoPoster, materialFileUrl, type MaterialItem } from './LessonMaterials';
+import { InlineVideo, MaterialsPanel, MaterialPreview, fetchMaterials, makeVideoPoster, materialFileUrl, type MaterialItem } from './LessonMaterials';
 import { applyOps, diffObjs, diffToOp, invertDiff, isEmptyDiff, type BoardDiff } from '../shared/boardOps.js';
 import { BoardCollab, type CollabMsg, type CollabStatus, type CollabUser, type RoomPage } from './boardCollab';
 
@@ -800,7 +800,19 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
   const matToken = materials ? shareToken : undefined;
   useEffect(() => { if (matToken) fetchMaterials(matToken).then(setMatItems).catch(() => undefined); }, [matToken]);
   useEffect(() => { if (matOpen && matToken) fetchMaterials(matToken).then(setMatItems).catch(() => undefined); }, [matOpen, matToken]);
-  const openMaterialById = (id: string) => { const it = matItems.find((x) => x.id === id); if (it) setMatView(it); else flash('Материал удалён преподавателем.'); };
+  const [inlineVid, setInlineVid] = useState<{ objId: number; item: MaterialItem } | null>(null);
+  const openMaterialById = (id: string, objId?: number) => {
+    const it = matItems.find((x) => x.id === id);
+    if (!it) { flash('Материал удалён преподавателем.'); return; }
+    if (it.kind === 'video' && objId !== undefined) setInlineVid({ objId, item: it }); else setMatView(it); // видео играет прямо на доске
+  };
+  const inlineRect = (): { l: number; t: number; w: number; h: number } | null => {
+    if (!inlineVid) return null;
+    const o = page().objs.find((x) => x.id === inlineVid.objId); if (!o) return null;
+    const v = viewRef.current;
+    const l = Math.min(o.x1, o.x2) * v.s + v.x, t = Math.min(o.y1, o.y2) * v.s + v.y;
+    return { l, t, w: Math.abs(o.x2 - o.x1) * v.s, h: Math.abs(o.y2 - o.y1) * v.s };
+  };
   const dropMaterial = async (item: MaterialItem, clientX: number, clientY: number) => {
     const cv = canvasRef.current; if (!cv || !matToken) return;
     if (document.elementFromPoint(clientX, clientY) !== cv) return; // отпустили не над листом — ничего не делаем
@@ -881,6 +893,7 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
     dragRef.current = { mode: 'pinch' };
   };
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (inlineVid) setInlineVid(null);
     if (e.pointerType === 'touch') {
       touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchesRef.current.size >= 2) {
@@ -1023,7 +1036,7 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
       else {
         changed();
         const only = d.mode === 'move' && selRef.current.length === 1 ? page().objs.find((o) => o.id === selRef.current[0]) : undefined;
-        if (only?.mid && !d.moved) openMaterialById(only.mid);
+        if (only?.mid && !d.moved) openMaterialById(only.mid, only.id);
       }
     } else if (d.mode === 'marquee') {
       const m = marqueeRef.current; marqueeRef.current = null;
@@ -1282,6 +1295,7 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
           onContextMenu={(e) => e.preventDefault()} style={{ touchAction: 'none', cursor, display: 'block' }} aria-label="Белый лист" />
         {compact && <button type="button" onClick={() => setToolsOpen((v) => !v)} aria-label={toolsOpen ? 'Скрыть инструменты' : 'Показать инструменты'} aria-expanded={toolsOpen} className="absolute left-1/2 z-40 grid h-11 w-16 -translate-x-1/2 place-items-center rounded-full bg-slate-900/85 text-white shadow-lg active:scale-95" style={{ top: isFs ? 'max(8px, env(safe-area-inset-top))' : 8 }}><ChevronDown className={`h-6 w-6 transition-transform ${toolsOpen ? 'rotate-180' : ''}`} /></button>}
         {isFs && <button type="button" onClick={exitFs} aria-label="Выйти из полноэкранного режима" title="Выйти из полноэкранного режима (Esc)" className="absolute right-3 z-40 grid h-11 w-11 place-items-center rounded-full bg-slate-900/85 text-white shadow-lg active:scale-95" style={{ top: 'max(8px, env(safe-area-inset-top))' }}><X className="h-6 w-6" /></button>}
+        {inlineVid && matToken && <InlineVideo src={materialFileUrl(matToken, inlineVid.item.id)} getRect={inlineRect} onClose={() => setInlineVid(null)} onExpand={() => { setMatView(inlineVid.item); setInlineVid(null); }} />}
         {matView && matToken && <MaterialPreview item={matView} token={matToken} onClose={() => setMatView(null)} />}
         <img src="/static/ST.webp" alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute left-3 top-3 z-[5] h-9 w-9 select-none rounded-lg object-contain opacity-90" />
         {editor && edView && (

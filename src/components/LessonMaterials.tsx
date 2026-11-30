@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, FileImage, Play, Trash2, Upload, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileImage, Maximize2, Play, Trash2, Upload, X } from 'lucide-react';
 
 export interface MaterialItem { id: string; name: string; kind: 'image' | 'video'; mime: string; size: number; at: number }
 
@@ -199,10 +199,40 @@ export function MaterialPreview({ item, token, onClose }: { item: MaterialItem; 
         <p className="flex min-w-0 items-center gap-2 text-sm font-bold"><FileImage className="h-4 w-4 shrink-0" /><span className="truncate">{item.name}</span></p>
         <button type="button" onClick={onClose} aria-label="Закрыть просмотр" className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/15 hover:bg-white/25"><X className="h-5 w-5" /></button>
       </div>
-      <div className="grid min-h-0 flex-1 place-items-center" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
         {item.kind === 'image'
-          ? <img src={url} alt={item.name} className="max-h-full max-w-full rounded-lg object-contain" onClick={(e) => e.stopPropagation()} />
-          : <video src={url} controls autoPlay playsInline className="max-h-full max-w-full rounded-lg bg-black" onClick={(e) => e.stopPropagation()} />}
+          ? <img src={url} alt={item.name} className="rounded-lg object-contain" style={{ maxHeight: 'calc(100dvh - 96px)', maxWidth: '100%' }} onClick={(e) => e.stopPropagation()} />
+          : <video src={url} controls autoPlay playsInline className="rounded-lg bg-black object-contain" style={{ maxHeight: 'calc(100dvh - 96px)', maxWidth: '100%' }} onClick={(e) => e.stopPropagation()} />}
+      </div>
+    </div>
+  );
+}
+
+/* Видео играет прямо на доске, поверх своей картинки-кадра, и следует за ней при сдвиге и масштабе. */
+export function InlineVideo({ src, getRect, onClose, onExpand }: { src: string; getRect: () => { l: number; t: number; w: number; h: number } | null; onClose: () => void; onExpand: () => void }) {
+  const [r, setR] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
+  const getRef = useRef(getRect); getRef.current = getRect;
+  const closeRef = useRef(onClose); closeRef.current = onClose;
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const n = getRef.current();
+      if (!n) { closeRef.current(); return; }
+      const aspect = n.h / Math.max(1, n.w);
+      const w = Math.max(n.w, 240), h = w * aspect;
+      setR((p) => (p && Math.abs(p.l - n.l) < 0.5 && Math.abs(p.t - n.t) < 0.5 && Math.abs(p.w - w) < 0.5 && Math.abs(p.h - h) < 0.5 ? p : { l: n.l, t: n.t, w, h }));
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  if (!r) return null;
+  return (
+    <div className="absolute z-20 overflow-hidden rounded-lg bg-black shadow-2xl ring-2 ring-primary" style={{ left: r.l, top: r.t, width: r.w, height: r.h }}>
+      <video src={src} controls autoPlay playsInline className="h-full w-full object-contain" />
+      <div className="absolute right-1 top-1 flex gap-1">
+        <button type="button" onClick={onExpand} aria-label="Открыть крупно" className="grid h-7 w-7 place-items-center rounded-full bg-black/60 text-white hover:bg-black/80"><Maximize2 className="h-3.5 w-3.5" /></button>
+        <button type="button" onClick={onClose} aria-label="Закрыть видео" className="grid h-7 w-7 place-items-center rounded-full bg-black/60 text-white hover:bg-black/80"><X className="h-4 w-4" /></button>
       </div>
     </div>
   );

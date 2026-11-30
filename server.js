@@ -2534,6 +2534,16 @@ async function resolveLessonQuizSlot(req, subject, lessonId, lessonDate) {
   return { start, hour: lesson.hour, date: dateKey, trial: false };
 }
 
+const testLinkSig = (storeId, testId) => crypto.createHmac('sha256', sessionSecret).update(`quiz-link|${storeId}|${testId}`).digest('base64url').slice(0, 20);
+const testLinkPath = (storeId, testId) => `/quiz/${storeId}/${testId}/${testLinkSig(storeId, testId)}`;
+async function findLinkedTest({ storeId, testId, sig }) {
+  const expected = Buffer.from(testLinkSig(storeId, testId)), given = Buffer.from(String(sig || ''));
+  if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
+  const tests = await readStudentTests(storeId);
+  const index = tests.findIndex((t) => t.id === testId && Array.isArray(t.questions));
+  return index < 0 ? null : { tests, index, test: tests[index], storeId };
+}
+
 function describeTestForTeacher(test, nowMs = Date.now()) {
   const kind = test.kind === 'quiz' ? 'quiz' : 'lesson_quiz';
   const win = getStudentTestWindow(test);
@@ -2544,7 +2554,7 @@ function describeTestForTeacher(test, nowMs = Date.now()) {
   else if (test.status === 'expired' || (Number.isFinite(to) && nowMs >= to)) state = 'expired';
   else if (Number.isFinite(from) && nowMs < from) state = 'upcoming';
   const questions = Array.isArray(test.questions) ? test.questions : [];
-  return { id: test.id, kind, title: test.title, state, createdAt: test.createdAt, lessonId: test.lessonId || null, lessonDate: test.lessonDate || null, lessonHour: test.lessonHour ?? null, availableAt: win.availableAt, deadlineAt: win.deadlineAt, durationMinutes: test.durationMinutes, reason: test.reason, score: test.score, total: questions.length, submittedAt: test.submittedAt, answers: test.answers, questions };
+  return { id: test.id, kind, linkPath: test.studentId && Array.isArray(test.questions) ? testLinkPath(test.studentId, test.id) : null, title: test.title, state, createdAt: test.createdAt, lessonId: test.lessonId || null, lessonDate: test.lessonDate || null, lessonHour: test.lessonHour ?? null, availableAt: win.availableAt, deadlineAt: win.deadlineAt, durationMinutes: test.durationMinutes, reason: test.reason, score: test.score, total: questions.length, submittedAt: test.submittedAt, answers: test.answers, questions };
 }
 
 app.get('/api/teacher/students/:studentId/tests', async (req, res) => {
@@ -2756,7 +2766,7 @@ app.post('/api/teacher/students/:studentId/tests', async (req, res) => {
     const saved = { id: crypto.randomUUID(), kind, studentId: subject.id, studentName: `${subject.firstName} ${subject.lastName}`, studentClass: subject.studentClass, lessonId, lessonDate, lessonHour, title: quiz.title, durationMinutes, questions: quiz.questions, status: 'assigned', createdAt: new Date().toISOString(), availableAt, deadlineAt };
     await writeStudentTests(subject.id, [saved, ...tests]);
     void notifier.notifyTest(subject.id, saved).catch(() => {});
-    return res.status(201).json({ test: { ...saved, questions: saved.questions.map(studentQuestion) } });
+    return res.status(201).json({ test: { ...saved, linkPath: testLinkPath(subject.id, saved.id), questions: saved.questions.map(studentQuestion) } });
   } catch (error) { return res.status(400).json({ error: error.message || 'Не удалось сохранить тест.' }); }
 });
 
@@ -2820,6 +2830,211 @@ app.post('/api/student/tests/:testId/submit', async (req, res) => {
     }
     return res.json({ ok: true, score: correct, total, starsAwarded: starAwarded ? 1 : 0, stars, answers: storedAnswers, review: questionList.map(reviewQuestion) });
   } catch (error) { return res.status(500).json({ error: error.message || 'Не удалось сохранить результат теста.' }); }
+});
+
+/* ───────── Уникальная ссылка на тест ─────────
+   /quiz/<storeId>/<testId>/<подпись>: открывается без входа, ответы засчитываются ученику, которому назначен тест. */
+app.get('/api/quiz-link/:storeId/:testId/:sig', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await refreshAccounts();
+    const found = await findLinkedTest(req.params);
+    if (!found) return res.status(404).json({ error: 'Ссылка на тест недействительна.' });
+    const { test } = found;
+    const win = getStudentTestWindow(test);
+    const info = describeTestForTeacher(test);
+    const base = { title: test.title, studentName: test.studentName || '', kind: info.kind, state: info.state, availableAt: win.availableAt || null, deadlineAt: win.deadlineAt || null, durationMinutes: test.durationMinutes, serverNow: Date.now() };
+    if (test.status === 'completed') return res.json({ ...base, state: 'completed', score: test.score, total: test.questions.length, submittedAt: test.submittedAt, answers: test.answers, questions: test.questions.map(reviewQuestion) });
+    if (info.state === 'open') return res.json({ ...base, questions: test.questions.map(studentQuestion) });
+    return res.json(base);
+  } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось открыть тест.' }); }
+});
+
+app.post('/api/quiz-link/:storeId/:testId/:sig/submit', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const answers = req.body?.answers;
+  if (!Array.isArray(answers)) return res.status(400).json({ error: 'Передайте ответы на вопросы теста.' });
+  try {
+    await refreshAccounts();
+    const found = await findLinkedTest(req.params);
+    if (!found) return res.status(404).json({ error: 'Ссылка на тест недействительна.' });
+    const { tests, index, storeId } = found;
+    const test = tests[index];
+    if (test.status === 'completed') return res.status(409).json({ error: 'Этот тест уже пройден.' });
+    const win = getStudentTestWindow(test);
+    if (win.availableAt && Date.now() < Date.parse(win.availableAt)) return res.status(409).json({ error: 'Тест ещё не открылся.' });
+    if (win.deadlineAt && Date.now() >= Date.parse(win.deadlineAt)) { tests[index] = { ...test, ...win, status: 'expired' }; await writeStudentTests(storeId, tests); return res.status(410).json({ error: 'Срок выполнения теста истёк.' }); }
+    const questionList = test.questions;
+    const total = questionList.length;
+    const normalized = answers.map(answerSetOf);
+    const valid = answers.length === total && answers.every((answer, qi) => {
+      const question = questionList[qi]; const set = answerSetOf(answer); const raw = Array.isArray(answer) ? answer : [answer];
+      return set.length === raw.length && new Set(set).size === set.length && set.length === correctSetOf(question).length && set.every((c) => c >= 0 && c < (question?.choices?.length || 0));
+    });
+    if (!valid) return res.status(400).json({ error: `Ответьте на все ${total} вопросов и выберите нужное число вариантов.` });
+    const stored = normalized.map((set, qi) => (correctSetOf(questionList[qi]).length > 1 ? set.slice().sort((x, y) => x - y) : set[0]));
+    const correct = normalized.reduce((sum, set, qi) => sum + Number(sameSet(set, correctSetOf(questionList[qi]))), 0);
+    const starAwarded = !test.starAwarded;
+    tests[index] = { ...test, status: 'completed', answers: stored, score: correct, submittedAt: new Date().toISOString(), starAwarded: true, viaLink: true };
+    await writeStudentTests(storeId, tests);
+    const account = accounts.find((a) => a.id === storeId && a.role === 'student' && a.status !== 'withdrawn');
+    if (starAwarded && account) {
+      const progress = { ...(account.progress || {}), stars: (Number(account.progress?.stars) || 0) + 1 };
+      await writeAccounts(accounts.map((a) => a.id === account.id ? { ...a, progress } : a));
+    }
+    return res.json({ ok: true, score: correct, total, answers: stored, review: questionList.map(reviewQuestion) });
+  } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось сохранить результат теста.' }); }
+});
+
+/* ───────── Отчёты преподавателя по занятиям ─────────
+   Отчёт появляется за 5 минут до конца занятия и висит, пока преподаватель его не заполнит.
+   Заполненный отчёт — это запись в истории занятий ученика (её видят родитель и ученик). */
+const REPORT_ABSENCE_REASONS = [
+  'Ученик заранее отменил занятие',
+  'Родитель отменил занятие',
+  'Ученик заболел',
+  'Ученик не вышел на связь (без предупреждения)',
+  'Ученик опоздал, занятие не состоялось',
+  'Семейные обстоятельства',
+  'Школьные мероприятия, экзамен или олимпиада',
+  'Каникулы или поездка',
+  'Технические проблемы у ученика (интернет, устройство)',
+  'Занятие перенесено на другое время',
+  'Технические проблемы у преподавателя',
+  'Болезнь преподавателя',
+  'Занятие отменено школой',
+  'Другая причина',
+];
+const LEGACY_ABSENCE_REASONS = ['Ученик отменил', 'Заболел', 'По собственной причине'];
+const pad2 = (n) => String(n).padStart(2, '0');
+const REPORT_OPEN_BEFORE_END_MIN = 5;
+const REPORT_LOOKBACK_DAYS = 14;
+
+async function reportsEpoch() {
+  let saved = await boardRooms.storeGet('reports_start');
+  if (!saved?.at) { saved = { at: new Date(`${astanaDateKeyOf(new Date())}T00:00:00+05:00`).toISOString() }; await boardRooms.storeSet('reports_start', saved); }
+  return Date.parse(saved.at);
+}
+
+/* Занятия преподавателя, по которым отчёт уже должен быть, но ещё не заполнен. */
+async function collectReportSlots(teacherId, nowMs = Date.now()) {
+  const epoch = await reportsEpoch();
+  const schedule = await readWeeklyScheduleData();
+  const candidates = [];
+  for (const lesson of schedule.lessons || []) {
+    if (lesson.teacherId !== teacherId || !lesson.studentId || lesson.kind === 'block') continue;
+    const student = accounts.find((a) => a.id === lesson.studentId && a.role === 'student' && a.status !== 'withdrawn');
+    if (!student) continue;
+    for (let back = 0; back <= REPORT_LOOKBACK_DAYS; back += 1) {
+      const date = astanaDateKeyOf(new Date(nowMs - back * 86400000));
+      if (weekdayOfDateKey(date) !== lesson.day) continue;
+      candidates.push({ subjectId: student.id, studentName: personName(student), studentClass: student.studentClass || '', lessonId: lesson.id, date, hour: lesson.hour, start: lessonStartAt(date, lesson.hour), trial: false });
+    }
+  }
+  for (const trial of await readTrialLessons()) {
+    if (trial.teacherId !== teacherId || !isActiveTrial(trial)) continue;
+    const start = new Date(getTrialScheduledAt(trial));
+    if (!Number.isFinite(start.getTime())) continue;
+    const hour = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Almaty', hour: '2-digit', hourCycle: 'h23' }).format(start));
+    candidates.push({ subjectId: trial.id, studentName: `${trial.firstName} ${trial.lastName}`.trim(), studentClass: trial.studentClass || '', lessonId: trial.id, date: astanaDateKeyOf(start), hour, start, trial: true });
+  }
+  const slots = [];
+  const cache = new Map();
+  for (const c of candidates) {
+    const end = new Date(c.start.getTime() + LESSON_MINUTES * 60000);
+    if (nowMs < end.getTime() - REPORT_OPEN_BEFORE_END_MIN * 60000 || end.getTime() <= epoch) continue;
+    if (!cache.has(c.subjectId)) cache.set(c.subjectId, { history: await readStudentLessonHistory(c.subjectId), tests: await readStudentTests(c.subjectId) });
+    const { history, tests } = cache.get(c.subjectId);
+    const time = `${pad2(c.hour)}:00`;
+    if (history.some((e) => e.date === c.date && (e.time === time || (e.lessonId && e.lessonId === c.lessonId)))) continue;
+    const test = tests.find((t) => Array.isArray(t.questions) && t.status !== 'skipped' && t.kind !== 'quiz' && t.lessonId === c.lessonId && (t.lessonDate ? t.lessonDate === c.date : astanaDateKeyOf(new Date(t.createdAt || 0)) === c.date));
+    let testInfo = null;
+    if (test) {
+      const d = describeTestForTeacher(test, nowMs);
+      const total = test.questions.length;
+      testInfo = { id: test.id, title: test.title, state: d.state === 'completed' ? 'completed' : d.state === 'expired' ? 'missed' : 'pending', score: test.score ?? null, total, percent: d.state === 'completed' && total ? Math.round(((test.score ?? 0) / total) * 100) : null };
+    }
+    slots.push({ key: `${c.subjectId}|${c.lessonId}|${c.date}`, subjectId: c.subjectId, studentName: c.studentName, studentClass: c.studentClass, lessonId: c.lessonId, date: c.date, time, endsAt: end.toISOString(), current: nowMs < end.getTime(), trial: c.trial, test: testInfo });
+  }
+  return slots.sort((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`));
+}
+
+app.get('/api/teacher/reports', async (req, res) => {
+  await refreshAccounts();
+  const user = getUserSession(req);
+  if (!user || user.account.role !== 'teacher') return res.status(403).json({ error: 'Отчёты доступны только преподавателю.' });
+  try { return res.json({ pending: await collectReportSlots(user.account.id), absenceReasons: REPORT_ABSENCE_REASONS, serverNow: Date.now() }); }
+  catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось загрузить отчёты.' }); }
+});
+
+const percentOrNull = (v) => (v === null || v === undefined || v === '' ? null : (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 100 ? Number(v) : NaN));
+app.post('/api/teacher/reports', async (req, res) => {
+  await refreshAccounts();
+  const user = getUserSession(req);
+  if (!user || user.account.role !== 'teacher') return res.status(403).json({ error: 'Отчёты заполняет только преподаватель.' });
+  const b = req.body || {};
+  if (typeof b.attendance !== 'boolean') return res.status(400).json({ error: 'Отметьте посещаемость: да или нет.' });
+  try {
+    const slot = (await collectReportSlots(user.account.id)).find((s) => s.key === `${b.subjectId}|${b.lessonId}|${b.date}`);
+    if (!slot) return res.status(404).json({ error: 'Отчёт по этому занятию не найден: возможно, он уже заполнен.' });
+    const entry = { id: crypto.randomUUID(), lessonId: slot.lessonId, date: slot.date, time: slot.time, studentName: slot.studentName, studentClass: slot.studentClass, homeworkGrade: '', topic: '', nextHomework: '', testGrade: '', attendance: b.attendance, attendanceReason: '', createdAt: new Date().toISOString(), reported: true, reportedBy: user.account.id };
+    if (!b.attendance) {
+      if (![...REPORT_ABSENCE_REASONS, ...LEGACY_ABSENCE_REASONS].includes(b.reason)) return res.status(400).json({ error: 'Выберите причину отсутствия.' });
+      entry.attendanceReason = b.reason;
+    } else {
+      const topic = typeof b.topic === 'string' ? b.topic.trim() : '';
+      const nextHomework = typeof b.nextHomework === 'string' ? b.nextHomework.trim() : '';
+      if (!topic || topic.length > 200) return res.status(400).json({ error: 'Тема урока: от 1 до 200 символов.' });
+      if (!nextHomework || nextHomework.length > 200) return res.status(400).json({ error: 'Д/З на следующее занятие: от 1 до 200 символов (если задания нет, напишите «Нет»).' });
+      entry.topic = topic; entry.nextHomework = nextHomework;
+      if (!b.noHomeworkGrade) {
+        const hw = percentOrNull(b.homeworkGrade);
+        if (hw === null || Number.isNaN(hw)) return res.status(400).json({ error: 'Оценка за Д/З: целое число от 0 до 100 (или отметьте, что Д/З не задавалось).' });
+        entry.homeworkGrade = `${hw}%`;
+      }
+      if (slot.test && b.testMode !== 'manual') {
+        if (slot.test.state === 'pending') return res.status(409).json({ error: 'Тест ещё идёт. Дождитесь, пока ученик его сдаст, или отметьте «Оценка за урок» и введите оценку вручную.' });
+        entry.testGrade = slot.test.state === 'completed' ? `${slot.test.percent}%` : 'не сдан';
+        entry.testSource = 'auto';
+      } else {
+        const tg = percentOrNull(b.testGrade);
+        if (Number.isNaN(tg) || (slot.test && tg === null)) return res.status(400).json({ error: 'Оценка за урок: целое число от 0 до 100.' });
+        entry.testGrade = tg === null ? '' : `${tg}%`;
+        entry.testSource = 'manual';
+      }
+    }
+    const history = await readStudentLessonHistory(slot.subjectId);
+    const nextHistory = [entry, ...history].sort((l, r) => `${r.date}T${r.time}`.localeCompare(`${l.date}T${l.time}`));
+    await writeStudentLessonHistory(slot.subjectId, nextHistory);
+    if (entry.nextHomework) void notifier.notifyHomework(slot.subjectId, entry).catch(() => {});
+    if (slot.trial) await saveTrialAttendance(slot.subjectId, b.attendance, personName(user.account), entry.attendanceReason);
+    return res.status(201).json({ entry });
+  } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось сохранить отчёт.' }); }
+});
+
+// Админка: сводка по преподавателям и таблица отчётов по ученику
+app.get('/api/admin/teacher-reports/summary', requireAdmin, async (_req, res) => {
+  await refreshAccounts();
+  try {
+    const out = {};
+    for (const teacher of accounts.filter((a) => a.role === 'teacher')) {
+      const slots = await collectReportSlots(teacher.id);
+      const byStudent = {};
+      for (const s of slots) byStudent[s.subjectId] = (byStudent[s.subjectId] || 0) + 1;
+      out[teacher.id] = { unfilled: slots.length, byStudent };
+    }
+    return res.json({ summary: out });
+  } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось загрузить сводку отчётов.' }); }
+});
+app.get('/api/admin/teacher-reports/:studentId', requireAdmin, async (req, res) => {
+  await refreshAccounts();
+  try {
+    const student = accounts.find((a) => a.id === req.params.studentId && a.role === 'student');
+    if (!student) return res.status(404).json({ error: 'Ученик не найден.' });
+    const entries = (await readStudentLessonHistory(student.id)).map(({ id, date, time, attendance, attendanceReason, homeworkGrade, topic, nextHomework, testGrade, testSource, reported, createdAt }) => ({ id, date, time, attendance, attendanceReason, homeworkGrade, topic, nextHomework, testGrade, testSource: testSource || '', reported: !!reported, createdAt }));
+    const pending = student.teacherId ? (await collectReportSlots(student.teacherId)).filter((s) => s.subjectId === student.id) : [];
+    return res.json({ entries, pending });
+  } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось загрузить отчёты ученика.' }); }
 });
 
 async function readSkyQuestProgress() {
@@ -2987,7 +3202,7 @@ app.get('/api/auth/portal', async (req, res) => {
       } catch (backfillError) { console.error('Star backfill failed:', backfillError?.message); }
     }
     const studentTests = current.role === 'student'
-      ? (await readStudentTests(convertedTrial?.id || current.id)).filter((test) => Array.isArray(test.questions) && (!getStudentTestWindow(test).availableAt || Date.now() >= Date.parse(getStudentTestWindow(test).availableAt))).map((test) => { const window = getStudentTestWindow(test); return { ...test, ...window, status: test.status === 'assigned' && window.deadlineAt && Date.now() >= Date.parse(window.deadlineAt) ? 'expired' : test.status, questions: test.questions.map(test.status === 'completed' ? reviewQuestion : studentQuestion) }; })
+      ? (await readStudentTests(convertedTrial?.id || current.id)).filter((test) => Array.isArray(test.questions) && (!getStudentTestWindow(test).availableAt || Date.now() >= Date.parse(getStudentTestWindow(test).availableAt))).map((test) => { const window = getStudentTestWindow(test); return { ...test, ...window, linkPath: testLinkPath(convertedTrial?.id || current.id, test.id), status: test.status === 'assigned' && window.deadlineAt && Date.now() >= Date.parse(window.deadlineAt) ? 'expired' : test.status, questions: test.questions.map(test.status === 'completed' ? reviewQuestion : studentQuestion) }; })
       : [];
     const studentHistory = current.role === 'student' ? await readStudentLessonHistory(current.id) : [];
     const latestAttendance = new Map();

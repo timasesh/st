@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useState, useEffect } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
+const QuizLinkPage = lazy(() => import('./components/QuizLinkPage'));
 const InteractivePlatform = lazy(() => import('./components/InteractivePlatform'));
 const Features = lazy(() => import('./components/Features'));
 const Subjects = lazy(() => import('./components/Subjects'));
@@ -232,6 +233,9 @@ export default function App() {
     handleAddRewards(15, 100); // 100 XP triggers high progress
   };
 
+  if (window.location.pathname.startsWith('/quiz/')) {
+    return withPageLoading(<QuizLinkPage />);
+  }
   if (window.location.pathname === '/lesson' || window.location.pathname.startsWith('/lesson/') || window.location.pathname.startsWith('/join/')) {
     return withPageLoading(<LessonRoom />);
   }
