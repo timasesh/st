@@ -2077,7 +2077,8 @@ app.get('/api/admin/teacher-payroll/:teacherId', requireAdmin, async (req, res) 
     if (!teacher) return res.status(404).json({ error: 'Преподаватель не найден.' });
     const nowAstana = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString();
     const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(req.query.month || '')) ? String(req.query.month) : nowAstana.slice(0, 7);
-    const students = accounts.filter((account) => account.role === 'student' && account.teacherId === teacher.id);
+    const roster = await getVisibleRosterAccounts(); // как в списке «Ученики»: без непринятых пробных аккаунтов
+    const students = roster.filter((account) => account.role === 'student' && account.teacherId === teacher.id);
     const rows = [];
     let held = 0; let cancelled = 0;
     for (const student of students) {
