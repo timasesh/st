@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { ClipboardList, Video, ArrowLeft, ArrowRight, BarChart3, Check, Eye, EyeOff, KeyRound, LockKeyhole, LogIn, ShieldCheck, UserRound, Users, GraduationCap, BriefcaseBusiness, Search, Plus, LogOut, Settings, Moon, Sun, Pencil, Trash2, X, RotateCcw, RotateCw, CalendarDays, Clock3, GripVertical, Trash, History, MessageCircle, Mail, Send, UserPlus, FileQuestion, Upload, Play, Paperclip, Star, Gift, PenTool, Wallet } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { STUDENT_GRADES } from '../constants';
@@ -652,6 +652,18 @@ export function AdminDashboardPage() {
   const [teacherOpen, setTeacherOpen] = useState(false);
   const [teacherNotice, setTeacherNotice] = useState('');
   useEffect(() => { void fetchTeacherLink().then(setTeacherLink); }, []);
+  // Панель преподавателя переживает обновление страницы (F5): помним в sessionStorage, что она была открыта.
+  const TEACHER_OPEN_KEY = 'studytask-admin-teacher-open';
+  const restoreTeacher = useRef((() => { try { return sessionStorage.getItem(TEACHER_OPEN_KEY) === '1'; } catch { return false; } })());
+  useEffect(() => {
+    if (restoreTeacher.current) return;
+    try { if (teacherOpen) sessionStorage.setItem(TEACHER_OPEN_KEY, '1'); else sessionStorage.removeItem(TEACHER_OPEN_KEY); } catch { /* storage blocked */ }
+  }, [teacherOpen]);
+  useEffect(() => {
+    if (!restoreTeacher.current || !teacherLink) return;
+    restoreTeacher.current = false;
+    void openTeacherSession().then((ok) => { if (ok) setTeacherOpen(true); else setTeacherNotice('Не удалось вернуться в панель преподавателя. Откройте её зажатием логотипа.'); });
+  }, [teacherLink]);
   const unlinkTeacher = (notice = '') => { void unlinkTeacherOnServer(); setTeacherLink(null); setTeacherOpen(false); setTeacherNotice(notice); };
   const openTeacher = async () => { if (await openTeacherSession()) setTeacherOpen(true); else unlinkTeacher('Не удалось открыть панель преподавателя. Привяжите её заново.'); };
   const toggleTeacherPanel = () => {
