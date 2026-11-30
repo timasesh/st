@@ -33,6 +33,7 @@ export default function LessonRoom() {
   const guestCode = parts[0] === 'join' ? parts[1] || '' : '';
   const studentId = parts[0] === 'lesson' ? parts[1] || '' : '';
   const isGuest = !!guestCode;
+  const prep = !isGuest && new URLSearchParams(window.location.search).get('prep') === '1'; // подготовка к занятию: только доска и материалы, без видео
 
   const [info, setInfo] = useState<RoomInfo | null>(null);
   const [error, setError] = useState('');
@@ -69,7 +70,7 @@ export default function LessonRoom() {
   };
 
   useEffect(() => {
-    if (!info || !holder.current) return;
+    if (!info || !holder.current || prep) return;
     let disposed = false;
     const jaas = info.jaas;
     const host = jaas ? '8x8.vc' : JITSI_HOST;
@@ -86,7 +87,7 @@ export default function LessonRoom() {
       apiRef.current.addEventListener('readyToClose', () => { window.location.href = backHref(info.role); });
     }).catch((e) => setError(e instanceof Error ? e.message : 'Ошибка видеосвязи.'));
     return () => { disposed = true; try { apiRef.current?.dispose(); } catch { /* ignore */ } apiRef.current = null; };
-  }, [info]);
+  }, [info, prep]);
 
   const copyLink = async () => {
     if (!info?.joinPath) return;
@@ -98,7 +99,7 @@ export default function LessonRoom() {
 
   const seg = (id: View, label: string, icon: React.ReactNode) => (
     <button type="button" onClick={() => setView(id)} aria-pressed={view === id}
-      className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-bold ${view === id ? 'bg-primary text-white' : 'text-muted hover:bg-primary-light'}`}>{icon}{label}</button>
+      className={`inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-bold sm:flex-none ${view === id ? 'bg-primary text-white' : 'text-muted hover:bg-primary-light'}`}>{icon}{label}</button>
   );
 
   // Раскладка: видео и доска вместе (на телефоне — друг под другом), либо одно крупно, а второе маленьким окошком.
@@ -111,26 +112,29 @@ export default function LessonRoom() {
 
   return (
     <main className="flex h-[100dvh] flex-col bg-bg">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border bg-white px-2 py-2 sm:px-3">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-white px-2 py-1.5 sm:px-3 sm:py-2">
         {!isGuest && (
           <a href={info ? backHref(info.role) : '/login'} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border px-3 text-sm font-bold text-muted hover:bg-primary-light" aria-label="В кабинет">
             <ArrowLeft className="h-4 w-4" /><span className="hidden sm:inline">В кабинет</span>
           </a>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate font-display text-sm font-bold leading-tight sm:text-base">{info?.subject || 'Урок Study Task'}</h1>
+          <h1 className="truncate font-display text-sm font-bold leading-tight sm:text-base">{prep ? `Подготовка к занятию${info ? ` · ${info.student.name}` : ''}` : info?.subject || 'Урок Study Task'}</h1>
           {info?.teacher && <p className="truncate text-xs text-muted">Преподаватель: {info.teacher.name}</p>}
         </div>
-        {info && (
-          <div className="flex items-center gap-1 rounded-xl border border-border bg-white p-1">
+        {info && !prep && (
+          <div className="order-last flex w-full items-center gap-1 rounded-xl border border-border bg-white p-1 sm:order-none sm:w-auto">
             {seg('both', 'Вместе', <Video className="h-4 w-4" />)}
             {seg('video', 'Видео', <Video className="h-4 w-4" />)}
             {seg('board', 'Доска', <PenTool className="h-4 w-4" />)}
           </div>
         )}
-        {info?.joinPath && (
-          <button type="button" onClick={copyLink} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white hover:bg-emerald-700">
-            {copied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}{copied ? 'Скопировано' : 'Ссылка на занятие'}
+        {info && prep && (
+          <a href={`/lesson/${encodeURIComponent(info.student.id)}`} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white hover:bg-emerald-700"><Video className="h-4 w-4" />Начать занятие</a>
+        )}
+        {info?.joinPath && !prep && (
+          <button type="button" onClick={copyLink} aria-label="Ссылка на занятие" className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white hover:bg-emerald-700">
+            {copied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}<span className="hidden sm:inline">{copied ? 'Скопировано' : 'Ссылка на занятие'}</span>
           </button>
         )}
       </header>
@@ -147,18 +151,18 @@ export default function LessonRoom() {
       )}
       {!isGuest && error && <p role="alert" className="m-4 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center text-sm font-semibold text-rose-700">{error} <a href="/login" className="underline">Войти</a></p>}
       {!isGuest && !error && !info && <p className="m-4 rounded-2xl border border-border bg-white p-8 text-center text-sm text-muted">Открываем урок…</p>}
-      {info?.role === 'teacher' && !info.jaas && <p role="status" className="m-1.5 rounded-xl bg-amber-50 p-2.5 text-xs font-semibold text-amber-800">Видео идёт через демо-сервер (отключится через 5 минут). Причина: {info.jaasError || 'JaaS не подключён'}.</p>}
+      {info?.role === 'teacher' && !info.jaas && !prep && <p role="status" className="m-1.5 rounded-xl bg-amber-50 p-2.5 text-xs font-semibold text-amber-800">Видео идёт через демо-сервер (отключится через 5 минут). Причина: {info.jaasError || 'JaaS не подключён'}.</p>}
       {isGuest && info && error && <p role="alert" className="m-2 rounded-xl bg-rose-50 p-3 text-center text-sm font-semibold text-rose-700">{error}</p>}
 
       {info && (
-        <div className={`min-h-0 flex-1 ${view === 'both' ? 'grid grid-rows-[minmax(190px,36%)_1fr] gap-1.5 p-1.5 lg:grid-cols-[minmax(320px,2fr)_3fr] lg:grid-rows-1 lg:gap-2 lg:p-2' : 'p-0'}`}>
-          <div className={view === 'both' ? 'min-h-0 overflow-hidden rounded-xl' : view === 'video' ? 'h-full' : ''}>
+        <div className={`min-h-0 flex-1 ${prep ? 'p-1.5 sm:p-2' : view === 'both' ? 'grid grid-rows-[minmax(190px,36%)_1fr] gap-1.5 p-1.5 lg:grid-cols-[minmax(320px,2fr)_3fr] lg:grid-rows-1 lg:gap-2 lg:p-2' : 'p-0'}`}>
+          {!prep && <div className={view === 'both' ? 'min-h-0 overflow-hidden rounded-xl' : view === 'video' ? 'h-full' : ''}>
             <div ref={holder} className={videoCls} />
-          </div>
-          {showBoard && (
+          </div>}
+          {(showBoard || prep) && (
             <div className="h-full min-h-0 overflow-hidden rounded-xl bg-white">
               <Suspense fallback={<p className="p-6 text-sm text-muted">Загружаем доску…</p>}>
-                <StudyTaskBoard embedded restricted={info.role !== 'teacher'} shareToken={info.boardToken} guestName={info.displayName} />
+                <StudyTaskBoard embedded restricted={info.role !== 'teacher'} shareToken={info.boardToken} guestName={info.displayName} materials canUploadMaterials={info.role === 'teacher'} />
               </Suspense>
             </div>
           )}

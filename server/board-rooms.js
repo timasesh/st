@@ -2,6 +2,8 @@
 // Состояние комнаты (страницы с объектами) хранится в памяти и сохраняется в Supabase app_settings или в файл DATA_DIR.
 import crypto from 'node:crypto';
 import path from 'node:path';
+import fs from 'node:fs/promises';
+import express from 'express';
 import { WebSocketServer } from 'ws';
 import { applyOps } from '../src/shared/boardOps.js';
 
@@ -12,6 +14,10 @@ const MAX_OBJS_PER_PAGE = 20000;
 const MAX_STATE_BYTES = 24 * 1024 * 1024;
 const SAVE_DELAY_MS = 2500;
 const IDLE_UNLOAD_MS = 5 * 60 * 1000;
+const MATERIAL_BUCKET = 'homework-attachments'; // уже существующий bucket; материалы лежат в папке lesson-materials/
+const MATERIAL_MIME = { 'image/png': 'image', 'image/jpeg': 'image', 'image/webp': 'image', 'image/gif': 'image', 'video/mp4': 'video', 'video/webm': 'video', 'video/quicktime': 'video' };
+const MATERIAL_MAX = { image: 12 * 1024 * 1024, video: 45 * 1024 * 1024 };
+const MATERIAL_MAX_ITEMS = 60;
 
 const cleanId = (v) => (typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : null);
 const isObj = (o) => o && typeof o === 'object' && Number.isFinite(o.id) && typeof o.k === 'string';
@@ -182,6 +188,113 @@ export function createBoardRooms(deps) {
     });
   }
 
+
+  // ---------- материалы занятия (картинки и видео, которые преподаватель готовит заранее) ----------
+  const matKey = (token) => `lesson_materials:${token}`;
+  const matDir = (token) => path.join(dataDir, 'lesson-materials', token);
+  const matPath = (token, id) => `lesson-materials/${token}/${id}`;
+  async function matSave(token, id, buffer, mime) {
+    if (sb()) {
+      const up = await sb().storage.from(MATERIAL_BUCKET).upload(matPath(token, id), buffer, { contentType: mime, upsert: true });
+      if (!up.error) return 'sb';
+      console.error('lesson material: Supabase Storage failed, using disk:', up.error.message);
+    }
+    await fs.mkdir(matDir(token), { recursive: true });
+    await fs.writeFile(path.join(matDir(token), id), buffer);
+    return 'fs';
+  }
+  async function matRead(token, item) {
+    if (item.store === 'sb' && sb()) {
+      const d = await sb().storage.from(MATERIAL_BUCKET).download(matPath(token, item.id));
+      if (d.error) return null;
+      return Buffer.from(await d.data.arrayBuffer());
+    }
+    try { return await fs.readFile(path.join(matDir(token), item.id)); } catch { return null; }
+  }
+  async function matRemove(token, item) {
+    try {
+      if (item.store === 'sb' && sb()) await sb().storage.from(MATERIAL_BUCKET).remove([matPath(token, item.id)]);
+      else await fs.rm(path.join(matDir(token), item.id), { force: true });
+    } catch (error) { console.error('lesson material remove failed:', error.message); }
+  }
+  const matPublic = (i) => ({ id: i.id, name: i.name, kind: i.kind, mime: i.mime, size: i.size, at: i.at });
+  async function lessonRoomOr404(req, res) {
+    const room = await loadRoom(req.params.token);
+    if (!room || !room.lesson) { res.status(404).json({ error: 'Доска занятия не найдена.' }); return null; }
+    return room;
+  }
+  function registerMaterials(app) {
+    app.get('/api/lesson-materials/:token', async (req, res) => {
+      try {
+        const room = await lessonRoomOr404(req, res); if (!room) return;
+        const data = (await storeGet(matKey(room.token))) || { items: [] };
+        return res.json({ items: data.items.map(matPublic) });
+      } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось загрузить материалы.' }); }
+    });
+    app.post('/api/lesson-materials/:token', express.raw({ type: Object.keys(MATERIAL_MIME), limit: '48mb' }), async (req, res) => {
+      try {
+        const room = await lessonRoomOr404(req, res); if (!room) return;
+        const user = getUserSession(req);
+        if (!user || user.account.id !== room.owner) return res.status(403).json({ error: 'Материалы загружает только преподаватель.' });
+        const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        const kind = MATERIAL_MIME[mime];
+        if (!kind || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'Подходят картинки (PNG, JPG, WebP, GIF) и видео (MP4, WebM, MOV).' });
+        if (req.body.length > MATERIAL_MAX[kind]) return res.status(413).json({ error: kind === 'video' ? 'Видео больше 45 МБ. Сожмите его или обрежьте.' : 'Картинка больше 12 МБ.' });
+        const data = (await storeGet(matKey(room.token))) || { items: [] };
+        if (data.items.length >= MATERIAL_MAX_ITEMS) return res.status(400).json({ error: 'Слишком много материалов. Удалите ненужные.' });
+        let name = ''; try { name = decodeURIComponent(String(req.query.name || '')); } catch { name = String(req.query.name || ''); }
+        name = name.replace(/[\u0000-\u001f<>\\/]/g, '').trim().slice(0, 80) || (kind === 'video' ? 'Видео' : 'Картинка');
+        const id = crypto.randomBytes(8).toString('hex');
+        const store = await matSave(room.token, id, req.body, mime);
+        const item = { id, name, kind, mime, size: req.body.length, at: Date.now(), store };
+        data.items.push(item);
+        await storeSet(matKey(room.token), data);
+        return res.json({ item: matPublic(item) });
+      } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось загрузить материал.' }); }
+    });
+    app.delete('/api/lesson-materials/:token/:id', async (req, res) => {
+      try {
+        const room = await lessonRoomOr404(req, res); if (!room) return;
+        const user = getUserSession(req);
+        if (!user || user.account.id !== room.owner) return res.status(403).json({ error: 'Удалять материалы может только преподаватель.' });
+        const data = (await storeGet(matKey(room.token))) || { items: [] };
+        const item = data.items.find((i) => i.id === req.params.id);
+        if (!item) return res.status(404).json({ error: 'Материал не найден.' });
+        data.items = data.items.filter((i) => i !== item);
+        await storeSet(matKey(room.token), data);
+        await matRemove(room.token, item);
+        return res.json({ ok: true });
+      } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось удалить материал.' }); }
+    });
+    // Файл отдаётся по неугадываемому токену комнаты; поддержан Range, чтобы видео можно было перематывать.
+    app.get('/api/lesson-materials/:token/:id/file', async (req, res) => {
+      try {
+        const room = await lessonRoomOr404(req, res); if (!room) return;
+        const data = (await storeGet(matKey(room.token))) || { items: [] };
+        const item = data.items.find((i) => i.id === req.params.id);
+        if (!item) return res.status(404).json({ error: 'Материал не найден.' });
+        const buf = await matRead(room.token, item);
+        if (!buf) return res.status(404).json({ error: 'Файл не найден.' });
+        res.setHeader('Content-Type', item.mime);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        res.setHeader('Accept-Ranges', 'bytes');
+        const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+        if (m && (m[1] || m[2])) {
+          let start = m[1] ? parseInt(m[1], 10) : Math.max(0, buf.length - parseInt(m[2], 10));
+          let end = m[1] && m[2] ? parseInt(m[2], 10) : buf.length - 1;
+          end = Math.min(end, buf.length - 1);
+          if (start > end || start >= buf.length) { res.status(416).setHeader('Content-Range', `bytes */${buf.length}`); return res.end(); }
+          res.status(206).setHeader('Content-Range', `bytes ${start}-${end}/${buf.length}`);
+          res.setHeader('Content-Length', end - start + 1);
+          return res.end(buf.subarray(start, end + 1));
+        }
+        res.setHeader('Content-Length', buf.length);
+        return res.end(buf);
+      } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось открыть файл.' }); }
+    });
+  }
+
   // ---------- HTTP ----------
   function teacherOnly(req, res) {
     const user = getUserSession(req);
@@ -198,6 +311,7 @@ export function createBoardRooms(deps) {
     return out;
   };
   function register(app) {
+    registerMaterials(app);
     app.post('/api/teacher/board-share', async (req, res) => {
       const teacher = teacherOnly(req, res); if (!teacher) return;
       try {

@@ -2,15 +2,16 @@ import React, { useCallback, useEffect, useReducer, useRef, useState } from 'rea
 import {
   ArrowUpRight, ClipboardPaste, Copy, CopyPlus, Crosshair, Download, Eraser, Grid3x3, Hand, Highlighter, ImagePlus, Keyboard, Maximize2, Minimize2,
   Minus, MousePointer2, PaintBucket, PenLine, Plus, Redo2, Scissors, Share2, Square, Triangle, Circle, Trash2, Type, Undo2, Users, X, ZoomIn, ZoomOut,
-  ChevronDown,
+  ChevronDown, FolderOpen,
 } from 'lucide-react';
+import { MaterialsPanel, MaterialPreview, fetchMaterials, makeVideoPoster, materialFileUrl, type MaterialItem } from './LessonMaterials';
 import { applyOps, diffObjs, diffToOp, invertDiff, isEmptyDiff, type BoardDiff } from '../shared/boardOps.js';
 import { BoardCollab, type CollabMsg, type CollabStatus, type CollabUser, type RoomPage } from './boardCollab';
 
 type Tool = 'select' | 'pen' | 'marker' | 'eraser' | 'line' | 'arrow' | 'rect' | 'tri' | 'ell' | 'text' | 'laser' | 'hand';
 type Kind = 'pen' | 'marker' | 'line' | 'arrow' | 'rect' | 'tri' | 'ell' | 'text' | 'img';
 type Pt = [number, number, number];
-interface Obj { a?: string; id: number; k: Kind; c: string; w: number; fill: boolean; pts?: Pt[]; x1: number; y1: number; x2: number; y2: number; text?: string; fs?: number; src?: string }
+interface Obj { a?: string; id: number; k: Kind; c: string; w: number; fill: boolean; pts?: Pt[]; x1: number; y1: number; x2: number; y2: number; text?: string; fs?: number; src?: string; mid?: string }
 type Diff = BoardDiff<Obj>;
 interface Page { id: string; objs: Obj[]; undo: Diff[]; redo: Diff[] }
 const newPageId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -260,7 +261,7 @@ const authorId = (() => {
   } catch { return Math.random().toString(36).slice(2, 12); }
 })();
 
-export default function StudyTaskBoard({ shareToken, guestName, embedded, restricted }: { shareToken?: string; guestName?: string; embedded?: boolean; restricted?: boolean } = {}) {
+export default function StudyTaskBoard({ shareToken, guestName, embedded, restricted, materials, canUploadMaterials }: { shareToken?: string; guestName?: string; embedded?: boolean; restricted?: boolean; materials?: boolean; canUploadMaterials?: boolean } = {}) {
   const guest = !!shareToken;
   const wrapRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
@@ -770,22 +771,49 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
 
   // ----- images -----
   const fileRef = useRef<HTMLInputElement>(null);
-  const insertImages = async (files: File[], at?: { wx: number; wy: number }) => {
-    const imgs = files.filter((f) => f.type.startsWith('image/')); if (!imgs.length) return;
-    const cv = canvasRef.current; if (!cv) return;
+  const insertPrepared = (list: { src: string; w: number; h: number; mid?: string }[], at?: { wx: number; wy: number }) => {
+    const cv = canvasRef.current; if (!cv || !list.length) return;
     const r = cv.getBoundingClientRect(); const v = viewRef.current;
     const cx = at ? at.wx : (r.width / 2 - v.x) / v.s, cy = at ? at.wy : (r.height / 2 - v.y) / v.s;
     const made: Obj[] = []; let off = 0;
-    for (const f of imgs) {
-      try {
-        const { src, w, h } = await prepareImage(f);
-        const k = Math.min((r.width * 0.6) / v.s / w, (r.height * 0.7) / v.s / h, 1.5);
-        const ww = w * k, hh = h * k;
-        made.push({ id: nid(), k: 'img', c: '#000', w: 1, fill: false, x1: cx - ww / 2 + off, y1: cy - hh / 2 + off, x2: cx + ww / 2 + off, y2: cy + hh / 2 + off, src });
-        off += 30;
-      } catch (e) { flash((e as Error).message); }
+    for (const { src, w, h, mid } of list) {
+      const k = Math.min((r.width * 0.6) / v.s / w, (r.height * 0.7) / v.s / h, 1.5);
+      const ww = w * k, hh = h * k;
+      made.push({ id: nid(), k: 'img', c: '#000', w: 1, fill: false, x1: cx - ww / 2 + off, y1: cy - hh / 2 + off, x2: cx + ww / 2 + off, y2: cy + hh / 2 + off, src, ...(mid ? { mid } : {}) });
+      off += 30;
     }
-    if (made.length) { commit([...made, ...page().objs]); setSel(made.map((o) => o.id)); setTool('select'); }
+    commit([...made, ...page().objs]); setSel(made.map((o) => o.id)); setTool('select');
+  };
+  const insertImages = async (files: File[], at?: { wx: number; wy: number }, mids?: string[]) => {
+    const imgs = files.filter((f) => f.type.startsWith('image/')); if (!imgs.length) return;
+    const list: { src: string; w: number; h: number; mid?: string }[] = [];
+    for (let i = 0; i < imgs.length; i++) {
+      try { list.push({ ...(await prepareImage(imgs[i])), mid: mids?.[i] }); } catch (e) { flash((e as Error).message); }
+    }
+    insertPrepared(list, at);
+  };
+
+  // ----- материалы занятия -----
+  const [matOpen, setMatOpen] = useState(false);
+  const [matItems, setMatItems] = useState<MaterialItem[]>([]);
+  const [matView, setMatView] = useState<MaterialItem | null>(null);
+  const matToken = materials ? shareToken : undefined;
+  useEffect(() => { if (matToken) fetchMaterials(matToken).then(setMatItems).catch(() => undefined); }, [matToken]);
+  useEffect(() => { if (matOpen && matToken) fetchMaterials(matToken).then(setMatItems).catch(() => undefined); }, [matOpen, matToken]);
+  const openMaterialById = (id: string) => { const it = matItems.find((x) => x.id === id); if (it) setMatView(it); else flash('Материал удалён преподавателем.'); };
+  const dropMaterial = async (item: MaterialItem, clientX: number, clientY: number) => {
+    const cv = canvasRef.current; if (!cv || !matToken) return;
+    if (document.elementFromPoint(clientX, clientY) !== cv) return; // отпустили не над листом — ничего не делаем
+    const q = evPoint({ clientX, clientY });
+    const url = materialFileUrl(matToken, item.id);
+    try {
+      if (item.kind === 'image') {
+        const blob = await (await fetch(url, { credentials: 'same-origin' })).blob();
+        await insertImages([new File([blob], item.name, { type: item.mime })], { wx: q.wx, wy: q.wy }, [item.id]);
+      } else {
+        insertPrepared([{ ...(await makeVideoPoster(url, item.name)), mid: item.id }], { wx: q.wx, wy: q.wy });
+      }
+    } catch { flash('Не удалось вставить материал на доску.'); }
   };
 
   // ----- text editor -----
@@ -991,7 +1019,12 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
       if (d.gone.size) commit(page().objs.filter((o) => !d.gone.has(o.id))); else { hiddenRef.current = new Set(); requestDraw(); }
     } else if (d.mode === 'move' || d.mode === 'resize') {
       const pv = previewRef.current; previewRef.current = null;
-      if (pv && pv.size) commit(page().objs.map((o) => pv.get(o.id) || o)); else changed();
+      if (pv && pv.size) commit(page().objs.map((o) => pv.get(o.id) || o));
+      else {
+        changed();
+        const only = d.mode === 'move' && selRef.current.length === 1 ? page().objs.find((o) => o.id === selRef.current[0]) : undefined;
+        if (only?.mid && !d.moved) openMaterialById(only.mid);
+      }
     } else if (d.mode === 'marquee') {
       const m = marqueeRef.current; marqueeRef.current = null;
       if (m && (m[2] - m[0] > 2 || m[3] - m[1] > 2)) {
@@ -1141,7 +1174,7 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
 
   return (
     <section ref={wrapRef} className={`flex flex-col gap-2 bg-bg ${isFs ? 'fixed inset-0 z-[9999]' : embedded ? 'relative h-full' : ''}`} style={isFs ? { height: '100dvh' } : undefined} aria-label="Study Task board">
-      <div className={compact ? (toolsOpen ? 'absolute inset-x-2 z-30 rounded-2xl border border-border bg-white p-2 shadow-2xl' : 'hidden') : 'rounded-2xl border border-border bg-white p-2 shadow-sm'} style={isFs ? { top: 'calc(max(8px, env(safe-area-inset-top)) + 52px)' } : embedded ? { top: 56 } : undefined}>
+      <div className={compact ? (toolsOpen ? 'absolute inset-x-2 z-30 rounded-2xl border border-border bg-white p-2 shadow-2xl' : 'hidden') : 'relative rounded-2xl border border-border bg-white p-2 shadow-sm'} style={isFs ? { top: 'calc(max(8px, env(safe-area-inset-top)) + 52px)' } : embedded ? { top: 56 } : undefined}>
         <div className="flex flex-wrap items-center gap-1.5">
           {TOOLS.map(({ id, label, key, Icon }) => (
             <button key={id} type="button" onClick={() => setTool(id)} title={`${label} (${key})`} aria-label={label} aria-pressed={tool === id}
@@ -1161,6 +1194,11 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
           <span className="mx-1 h-7 w-px bg-border" />
           <button type="button" className={`${btn} gap-1.5 text-xs font-bold`} onClick={() => fileRef.current?.click()} title="Вставить картинку или схему (также Ctrl+V для скриншота или перетащить файл на лист)" aria-label="Вставить картинку"><ImagePlus className="h-4 w-4" /><span className="hidden sm:inline">Картинка</span></button>
           <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fl = (Array.from(e.target.files || []) as File[]); e.target.value = ''; void insertImages(fl); }} />
+          {matToken && (
+            <button type="button" className={`${btn} gap-1.5 text-xs font-bold ${matOpen ? '!border-primary !bg-primary !text-white' : ''}`} onClick={() => setMatOpen((v) => !v)} aria-expanded={matOpen} title="Материалы занятия: картинки и видео" aria-label="Материалы">
+              <FolderOpen className="h-4 w-4" /><span>Материалы{matItems.length ? ` · ${matItems.length}` : ''}</span>
+            </button>
+          )}
           <div className="relative ml-auto flex items-center gap-1.5">
             {guest ? (
               <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-primary-light px-3 text-xs font-bold text-primary" title="Вы работаете на общей доске вместе с остальными">
@@ -1234,6 +1272,7 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
             <button type="button" className={`${btn} ${help ? '!border-primary !bg-primary-light !text-primary' : ''}`} onClick={() => setHelp((v) => !v)} title="Горячие клавиши" aria-expanded={help}><Keyboard className="h-4 w-4" /></button>
           </span>
         </div>
+        {matToken && matOpen && <MaterialsPanel token={matToken} items={matItems} canUpload={!!canUploadMaterials} onItems={setMatItems} onOpen={setMatView} onDropToBoard={(it, x, y) => void dropMaterial(it, x, y)} />}
       </div>
 
       <div className={`relative overflow-hidden rounded-2xl border border-border bg-white shadow-sm ${isFs ? 'min-h-0 flex-1 !rounded-none !border-0' : embedded ? 'min-h-0 flex-1' : 'h-[max(560px,calc(100vh-200px))]'}`} ref={areaRef}
@@ -1243,6 +1282,7 @@ export default function StudyTaskBoard({ shareToken, guestName, embedded, restri
           onContextMenu={(e) => e.preventDefault()} style={{ touchAction: 'none', cursor, display: 'block' }} aria-label="Белый лист" />
         {compact && <button type="button" onClick={() => setToolsOpen((v) => !v)} aria-label={toolsOpen ? 'Скрыть инструменты' : 'Показать инструменты'} aria-expanded={toolsOpen} className="absolute left-1/2 z-40 grid h-11 w-16 -translate-x-1/2 place-items-center rounded-full bg-slate-900/85 text-white shadow-lg active:scale-95" style={{ top: isFs ? 'max(8px, env(safe-area-inset-top))' : 8 }}><ChevronDown className={`h-6 w-6 transition-transform ${toolsOpen ? 'rotate-180' : ''}`} /></button>}
         {isFs && <button type="button" onClick={exitFs} aria-label="Выйти из полноэкранного режима" title="Выйти из полноэкранного режима (Esc)" className="absolute right-3 z-40 grid h-11 w-11 place-items-center rounded-full bg-slate-900/85 text-white shadow-lg active:scale-95" style={{ top: 'max(8px, env(safe-area-inset-top))' }}><X className="h-6 w-6" /></button>}
+        {matView && matToken && <MaterialPreview item={matView} token={matToken} onClose={() => setMatView(null)} />}
         <img src="/static/ST.webp" alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute left-3 top-3 z-[5] h-9 w-9 select-none rounded-lg object-contain opacity-90" />
         {editor && edView && (
           <textarea id="stb-editor" autoFocus defaultValue={editor.text} onBlur={(e) => finishEditor(e.currentTarget.value)}
