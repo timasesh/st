@@ -181,6 +181,28 @@ export function createCrm(deps) {
         message: { text: item.text, attachments: item.attachments, externalId: item.messageId, at: item.at }, fast: true,
       }));
       if (result?.isNewConv && !item.echo) void notifyNew(channel, item.name || item.phone || item.externalId, item.text);
+      if (channel === 'whatsapp' && !item.echo && result?.conv && !result.duplicate) void maybeAutoReply(result.conv, item.text);
+    }
+  }
+
+  /* ───── автоответ в WhatsApp на типовое первое сообщение («Можно узнать об этом подробнее?») ───── */
+  const AUTO_TRIGGERS = ['привет можно узнать об этом подробнее', 'hello can i get more info on this'];
+  const AUTO_TEXT = 'Добрый день, на связи образовательный центр Study Task 💙\nРасскажите, пожалуйста: в каком классе ребёнок и что сейчас беспокоит в математике? (оценки, конкретная тема, подготовка к экзамену)';
+  const autoSent = new Map(); /* externalId -> время последнего автоответа, чтобы не слать повторно */
+  const normalizeTrigger = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  async function maybeAutoReply(conv, text) {
+    try {
+      if ((process.env.WHATSAPP_AUTOREPLY || 'on') === 'off') return;
+      if (!AUTO_TRIGGERS.includes(normalizeTrigger(text))) return;
+      const last = autoSent.get(conv.externalId) || 0;
+      if (Date.now() - last < 12 * 3600 * 1000) return;
+      autoSent.set(conv.externalId, Date.now());
+      await new Promise((r) => setTimeout(r, 3000 + Math.random() * 3000)); /* 3–6 с: укладываемся в 10 секунд */
+      const sent = await channels.send(conv, AUTO_TEXT);
+      await core.exclusive(() => core.ingest({ channel: 'whatsapp', externalId: conv.externalId, dir: 'out', auto: true, author: 'автоответ', message: { text: AUTO_TEXT, externalId: sent.externalId }, fast: true }));
+    } catch (error) {
+      autoSent.delete(conv.externalId);
+      console.warn('[CRM:whatsapp] автоответ не отправлен:', error.message);
     }
   }
 
