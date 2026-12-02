@@ -21,18 +21,27 @@ export const STYLES: Record<string, { name: string; text: string; parents: strin
   intuit: { name: 'Интуит', text: 'Берёт сильными сторонами и «чувством», но без системы проверки. Результат прыгает от темы к теме.', parents: 'У ребёнка есть сильные темы, но нет привычки проверять себя, поэтому результат нестабилен.' },
   guesser: { name: 'Угадайка', text: 'Много ответов наугад. Сначала нужна опора на базовые правила, а скорость и «хитрости» потом.', parents: 'Многие ответы даны наугад, значит базовые правила пока не закреплены. Сначала основа, потом скорость.' },
 };
+export const STYLES_KK: typeof STYLES = {
+  sprinter: { name: 'Спринтер', text: 'Тез әрі сенімді шешеді, бірақ кейбір ұпайды жай жерден жоғалтады: асығады, тексермейді. Білімі нәтижесінен көп.', parents: 'Бала жылдам және көп жағдайда дұрыс жауап береді, бірақ асығады: қателердің бір бөлігі білмегеннен емес, асыққаннан шығады.' },
+  perestrah: { name: 'Сақтанушы', text: 'Дұрыс шешеді, бірақ өзіне сенбейді: жиі күмәнданады және артық уақыт жұмсайды. Сенімділікті қайтаратын жаттығу қажет.', parents: 'Бала өзі ойлағаннан көп біледі: жауаптары негізінен дұрыс, бірақ күмәнданады. Сенімділікті қайтару маңызды.' },
+  methodist: { name: 'Әдіскер', text: 'Дәл, қарқынын бірқалыпты ұстайды және өзін тексереді. Келесі қадам: күрделірек есептер.', parents: 'Бала мұқият және қарқынын бірқалыпты ұстайды. Қызығушылығы өшпеуі үшін күрделірек есептер беретін кез келді.' },
+  intuit: { name: 'Интуит', text: 'Күшті жақтарымен және «түйсігімен» ұтады, бірақ тексеру жүйесі жоқ. Нәтиже тақырыптан тақырыпқа ауытқиды.', parents: 'Баланың күшті тақырыптары бар, бірақ өзін тексеру әдеті жоқ, сондықтан нәтижесі тұрақсыз.' },
+  guesser: { name: 'Болжаушы', text: 'Көп жауапты болжап берген. Алдымен негізгі ережелерге сүйену керек, жылдамдық пен «айла-тәсілдер» кейін.', parents: 'Көп жауап болжаммен берілген, яғни негізгі ережелер әлі бекімеген. Алдымен негіз, содан кейін жылдамдық.' },
+};
 const SKIP = { name: 'Пропуск', kind: 'gap' as ErrKind, desc: 'Вопрос пропущен: ученик не знает, с чего начать.' };
-export const errInfo = (d: DiagData, e: string) => (e === 'skip' ? SKIP : d.errorTypes[e]);
+const SKIP_KK = { name: 'Өткізіп жіберілді', kind: 'gap' as ErrKind, desc: 'Сұрақ өткізіп жіберілді: оқушы қайдан бастарын білмейді.' };
+export const errInfo = (d: DiagData, e: string, lang: 'ru' | 'kk' = 'ru') => (e === 'skip' ? (lang === 'kk' ? SKIP_KK : SKIP) : d.errorTypes[e]);
 
 export type Row = { id: number; topic: string; diff: number; skill: string; ok: boolean; err: string | null; why: string; text: string; conf: Confidence; sec: number; exp: number; q: string };
 export type Report = ReturnType<typeof analyse>;
 
-export function analyse(d: DiagData, answers: Record<number, DiagAnswer>) {
+export function analyse(d: DiagData, answers: Record<number, DiagAnswer>, lang: 'ru' | 'kk' = 'ru') {
+  const kz = lang === 'kk';
   const W = (x: number) => d.difficultyWeights[String(x)] ?? 1;
   const rows: Row[] = d.questions.map((q) => {
     const a = answers[q.id] ?? { pick: -1, conf: 'guess' as Confidence, sec: q.expectedSec };
     const c = a.pick >= 0 ? q.choices[a.pick] : null;
-    return { id: q.id, topic: q.topic, diff: q.difficulty, skill: q.skill, ok: !!c && c.error === null, err: c ? c.error : 'skip', why: c ? c.why : 'Вопрос пропущен', text: c ? c.text : 'пропущено', conf: a.conf, sec: Math.max(3, a.sec), exp: q.expectedSec, q: q.question };
+    return { id: q.id, topic: q.topic, diff: q.difficulty, skill: q.skill, ok: !!c && c.error === null, err: c ? c.error : 'skip', why: c ? c.why : kz ? 'Сұрақ өткізіп жіберілді' : 'Вопрос пропущен', text: c ? c.text : kz ? 'өткізілді' : 'пропущено', conf: a.conf, sec: Math.max(3, a.sec), exp: q.expectedSec, q: q.question };
   });
   const N = rows.length;
   const right = rows.filter((r) => r.ok).length;
@@ -72,10 +81,10 @@ export function analyse(d: DiagData, answers: Record<number, DiagAnswer>) {
   wrong.forEach((r) => { errs[r.err ?? ''] = (errs[r.err ?? ''] ?? 0) + 1; });
   const rule = errs.rule ?? 0;
   const steps = [
-    { label: 'Сейчас', score: right },
-    { label: 'Если убрать невнимательные ошибки', score: right + careless.length },
-    { label: 'Если закрыть неверные правила', score: right + careless.length + rule },
-    { label: 'Если разобрать понятия и пропуски', score: N },
+    { label: kz ? 'Қазір' : 'Сейчас', score: right },
+    { label: kz ? 'Мұқиятсыз қателерді түзетсе' : 'Если убрать невнимательные ошибки', score: right + careless.length },
+    { label: kz ? 'Қате ережелерді жөндесе' : 'Если закрыть неверные правила', score: right + careless.length + rule },
+    { label: kz ? 'Ұғымдар мен олқылықтарды талдаса' : 'Если разобрать понятия и пропуски', score: N },
   ].map((s) => ({ ...s, pct: Math.round(100 * s.score / N) }));
   const key = d.keyTopics;
   const kt = rows.filter((r) => key.includes(r.topic)).reduce((s, r) => s + W(r.diff), 0);
@@ -88,7 +97,13 @@ export function analyse(d: DiagData, answers: Record<number, DiagAnswer>) {
   };
 }
 
-export const tutorPlan = (rep: Report) => {
+const PLANS_KK: Record<number, { title: string; text: string; lessons: string[]; horizon: string }> = {
+  2: { title: 'Қолдау режимі', text: 'Негізі мықты. Репетитор әлсіз тұстарды бекітіп, нәтиже төмендемеуі үшін күрделірек есептер қосады.', lessons: ['1-сабақ: есептегі қателерді талдау', '2-сабақ: күрделірек есептер және шағын тест'], horizon: 'бағдар: тұрақты нәтижеге дейін 3–4 апта' },
+  3: { title: 'Байсалды қарқын', text: 'Нәтижені төмен тартатын тақырыптар бар. Репетитормен оларды артық жүктемесіз жабуға болады.', lessons: ['1-сабақ: есептегі жаңа тақырып, қателерді талдаумен', '2-сабақ: жаттығу және бекіту', '3-сабақ: аралас есептер және шағын тест'], horizon: 'бағдар: 4–6 апта' },
+  4: { title: 'Күшейтілген режим', text: 'Олқылықтар мұқиятсыз қателерден әлдеқайда көп. Репетитормен үнемі жұмыс істеу қажет, әйтпесе олар жинала береді.', lessons: ['1–2-сабақ: әлсіз тақырыптарды нөлден талдау', '3-сабақ: жаттығу және қатемен жұмыс', '4-сабақ: қайталау және бақылау шағын тесті'], horizon: 'бағдар: 6–8 апта' },
+  5: { title: 'Қарқынды режим', text: 'Негізгі ережелер әлі бекімеген. Олқылықтар келесі сыныпта кедергі келтірмей тұрғанда, қазір айналысқан дұрыс.', lessons: ['1–3-сабақ: тірек тақырыптарды ретімен', '4-сабақ: жаттығу және қатемен жұмыс', '5-сабақ: қайталау және бақылау шағын тесті'], horizon: 'бағдар: 2–3 ай' },
+};
+export const tutorPlan = (rep: Report, lang: 'ru' | 'kk' = 'ru') => {
   const idx = 0.5 * rep.acc + 0.5 * rep.ready;
   const perWeek = idx >= 80 ? 2 : idx >= 65 ? 3 : idx >= 50 ? 4 : 5;
   const plans: Record<number, { title: string; text: string; lessons: string[]; horizon: string }> = {
@@ -97,5 +112,5 @@ export const tutorPlan = (rep: Report) => {
     4: { title: 'Усиленный режим', text: 'Пробелов заметно больше, чем невнимательных ошибок. Нужна регулярная работа с репетитором, иначе они будут накапливаться.', lessons: ['Занятия 1–2: разбор слабых тем с нуля', 'Занятие 3: практика и работа над ошибками', 'Занятие 4: повторение и контрольный мини-тест'], horizon: 'ориентир: 6–8 недель' },
     5: { title: 'Интенсивный режим', text: 'Базовые правила пока не закреплены. Лучше заняться этим сейчас, пока пробелы не стали мешать в следующем классе.', lessons: ['Занятия 1–3: опорные темы по порядку', 'Занятие 4: практика и работа над ошибками', 'Занятие 5: повторение и контрольный мини-тест'], horizon: 'ориентир: 2–3 месяца' },
   };
-  return { perWeek, ...plans[perWeek] };
+  return { perWeek, ...(lang === 'kk' ? PLANS_KK[perWeek] : plans[perWeek]) };
 };

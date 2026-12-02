@@ -187,7 +187,7 @@ export function createCrm(deps) {
 
   /* ───── автоответ в WhatsApp на типовое первое сообщение («Можно узнать об этом подробнее?») ───── */
   const AUTO_TRIGGERS = ['привет можно узнать об этом подробнее', 'hello can i get more info on this'];
-  const AUTO_TEXT = 'Добрый день, на связи образовательный центр Study Task 💙\nРасскажите, пожалуйста: в каком классе ребёнок и что сейчас беспокоит в математике? (оценки, конкретная тема, подготовка к экзамену)';
+  const AUTO_TEXTS = ['Добрый день, на связи образовательный центр Study Task 💙', 'Расскажите, пожалуйста: в каком классе ребёнок и что сейчас беспокоит в математике? (оценки, конкретная тема, подготовка к экзамену)'];
   const autoSent = new Map(); /* externalId -> время последнего автоответа, чтобы не слать повторно */
   const normalizeTrigger = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
   async function maybeAutoReply(conv, text) {
@@ -197,9 +197,12 @@ export function createCrm(deps) {
       const last = autoSent.get(conv.externalId) || 0;
       if (Date.now() - last < 12 * 3600 * 1000) return;
       autoSent.set(conv.externalId, Date.now());
-      await new Promise((r) => setTimeout(r, 3000 + Math.random() * 3000)); /* 3–6 с: укладываемся в 10 секунд */
-      const sent = await channels.send(conv, AUTO_TEXT);
-      await core.exclusive(() => core.ingest({ channel: 'whatsapp', externalId: conv.externalId, dir: 'out', auto: true, author: 'автоответ', message: { text: AUTO_TEXT, externalId: sent.externalId }, fast: true }));
+      /* два сообщения подряд: первое через 2–3 с, второе ещё через 3–4 с (итого меньше 10 с) */
+      for (let i = 0; i < AUTO_TEXTS.length; i += 1) {
+        await new Promise((r) => setTimeout(r, i === 0 ? 2000 + Math.random() * 1000 : 3000 + Math.random() * 1000));
+        const sent = await channels.send(conv, AUTO_TEXTS[i]);
+        await core.exclusive(() => core.ingest({ channel: 'whatsapp', externalId: conv.externalId, dir: 'out', auto: true, author: 'автоответ', message: { text: AUTO_TEXTS[i], externalId: sent.externalId }, fast: true }));
+      }
     } catch (error) {
       autoSent.delete(conv.externalId);
       console.warn('[CRM:whatsapp] автоответ не отправлен:', error.message);

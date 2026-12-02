@@ -8,7 +8,8 @@ import { whatsappUrl } from '../constants';
 import { Rich, TestVisual } from './TestVisual';
 import { getAttribution } from '../shared/attribution';
 import DiagnosticTest from './DiagnosticTest';
-import { DIAGNOSTICS, hasDiagnostic } from '../data/diagnostics';
+import { DIAGNOSTICS, hasDiagnostic, hasDiagnosticKk, pickDiagnostic } from '../data/diagnostics';
+import { Lang, LangProvider, LangSwitch, readLang, saveLang } from '../shared/testLang';
 
 type Stage = 'pick' | 'intro' | 'quiz' | 'result';
 type Prepared = PublicQuestion & { order: number[]; correct: number };
@@ -60,8 +61,13 @@ export default function PublicTest() {
   const [showSolutions, setShowSolutions] = useState(false);
   const [runKey, setRunKey] = useState(0);
   const isDiag = grade !== null && hasDiagnostic(grade);
+  const [lang, setLangState] = useState<Lang>(readLang);
+  const setLang = (l: Lang) => { setLangState(l); saveLang(l); };
+  const kk = lang === 'kk';
+  const x = (ru: string, kz: string) => (kk ? kz : ru);
+  const kkMissing = kk && grade !== null && !hasDiagnosticKk(grade); // казахской версии для этого класса пока нет
 
-  useEffect(() => { document.title = 'Тест по математике 5–11 класс — Study Task'; }, []);
+  useEffect(() => { document.title = kk ? 'Математикадан тест, 5–11-сынып — Study Task' : 'Тест по математике 5–11 класс — Study Task'; }, [kk]);
   useEffect(() => { window.scrollTo({ top: 0 }); }, [stage, index]);
 
   const total = questions.length;
@@ -90,7 +96,7 @@ export default function PublicTest() {
     if (!grade || sending) return;
     const cleanName = name.trim().replace(/\s+/g, ' ');
     const digits = fullPhone(phone);
-    if (cleanName.length < 2) { setFormError('Введите ваше имя.'); return; }
+    if (cleanName.length < 2) { setFormError(kk ? 'Атыңызды енгізіңіз.' : 'Введите ваше имя.'); return; }
     const problem = phoneProblem(phone);
     if (problem) { if (prefixOk(phone)) setFormError(problem); return; }
     setFormError('');
@@ -149,51 +155,56 @@ export default function PublicTest() {
   const missed = Array.from(new Set(questions.filter((item, i) => answers[i] !== item.correct).map((item) => item.topic)));
 
   return (
-    <div className="min-h-screen bg-surface text-foreground font-sans antialiased">
-      <header className="mx-auto flex max-w-3xl items-center justify-between px-5 py-5">
+    <LangProvider value={lang}>
+    <div className="min-h-screen bg-surface text-foreground font-sans antialiased" lang={kk ? 'kk' : 'ru'}>
+      <header className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-5 py-5">
         <a href="/" className="font-display text-xl font-extrabold text-navy">Study<span className="text-primary">Task</span></a>
-        {stage !== 'pick' && <button onClick={back} className="text-sm font-bold text-muted hover:text-primary">Выбрать другой класс</button>}
+        <div className="flex items-center gap-3 sm:gap-5">
+          {stage !== 'pick' && <button onClick={back} className="text-sm font-bold text-muted hover:text-primary">{x('Выбрать другой класс', 'Басқа сыныпты таңдау')}</button>}
+          <LangSwitch lang={lang} onChange={setLang} />
+        </div>
       </header>
 
       <main className="mx-auto max-w-3xl px-5 pb-16">
-        {isDiag && stage === 'quiz' && <DiagnosticTest key={runKey} data={DIAGNOSTICS[grade!]} leadId={leadId} onRestart={() => void start(true)} />}
+        {isDiag && stage === 'quiz' && <DiagnosticTest key={runKey} data={pickDiagnostic(grade!, lang)!} dataRu={DIAGNOSTICS[grade!]} leadId={leadId} onRestart={() => void start(true)} />}
         <AnimatePresence mode="wait">
           {stage === 'pick' && (
             <motion.section key="pick" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="space-y-8 pt-4">
               <div className="space-y-3 text-center">
-                <span className="inline-flex items-center gap-2 rounded-full bg-primary-light px-4 py-1.5 text-xs font-extrabold uppercase tracking-wide text-primary"><Sparkles className="h-4 w-4" /> Бесплатно · 10 вопросов · 5 минут</span>
-                <h1 className="font-display text-3xl font-extrabold text-navy sm:text-5xl">Проверь свой уровень математики</h1>
-                <p className="mx-auto max-w-xl text-base text-muted sm:text-lg">Выбери класс. Вопросы идут от простых к сложным — узнаешь, какие темы идут уверенно, а что стоит подтянуть.</p>
+                <span className="inline-flex items-center gap-2 rounded-full bg-primary-light px-4 py-1.5 text-xs font-extrabold uppercase tracking-wide text-primary"><Sparkles className="h-4 w-4" /> {x('Бесплатно · 10 вопросов · 5 минут', 'Тегін · 10 сұрақ · 5 минут')}</span>
+                <h1 className="font-display text-3xl font-extrabold text-navy sm:text-5xl">{x('Проверь свой уровень математики', 'Математика деңгейіңді тексер')}</h1>
+                <p className="mx-auto max-w-xl text-base text-muted sm:text-lg">{x('Выбери класс. Вопросы идут от простых к сложным — узнаешь, какие темы идут уверенно, а что стоит подтянуть.', 'Сыныпты таңда. Сұрақтар жеңілден күрделіге қарай жүреді: қай тақырыптар жақсы, нені жетілдіру керегін білесің.')}</p>
               </div>
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 {ALL_GRADES.map((g) => {
                   const ok = isGradeAvailable(g);
                   return (
-                    <button key={g} disabled={!ok} onClick={() => choose(g)} aria-label={ok ? `${g} класс` : `${g} класс — скоро`}
+                    <button key={g} disabled={!ok} onClick={() => choose(g)} aria-label={ok ? x(`${g} класс`, `${g}-сынып`) : x(`${g} класс — скоро`, `${g}-сынып — жақында`)}
                       className={`clay-card-sm relative flex min-h-28 flex-col items-center justify-center gap-1 p-4 text-center transition ${ok ? 'cursor-pointer hover:-translate-y-0.5 hover:border-primary' : 'cursor-not-allowed opacity-60'}`}>
                       <span className="font-display text-4xl font-extrabold text-navy">{g}</span>
-                      <span className="text-sm font-bold text-muted">класс</span>
-                      {!ok && <span className="absolute right-3 top-3 flex items-center gap-1 text-[11px] font-extrabold uppercase text-muted"><Lock className="h-3 w-3" />скоро</span>}
+                      <span className="text-sm font-bold text-muted">{x('класс', 'сынып')}</span>
+                      {!ok && <span className="absolute right-3 top-3 flex items-center gap-1 text-[11px] font-extrabold uppercase text-muted"><Lock className="h-3 w-3" />{x('скоро', 'жақында')}</span>}
                     </button>
                   );
                 })}
               </div>
-              <p className="text-center text-sm text-muted">Тесты есть для всех классов с 1 по 11. Если сомневаетесь, выберите тот класс, по программе которого учится ребёнок.</p>
+              <p className="text-center text-sm text-muted">{x('Тесты есть для всех классов с 1 по 11. Если сомневаетесь, выберите тот класс, по программе которого учится ребёнок.', '1-ден 11-сыныпқа дейін барлық сыныпқа тест бар. Күмәнданса, бала бағдарлама бойынша оқитын сыныпты таңдаңыз.')}</p>
             </motion.section>
           )}
 
           {stage === 'intro' && grade && (
             <motion.section key="intro" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="clay-card mt-4 space-y-6 p-7 sm:p-10">
               <div className="space-y-2">
-                <p className="text-sm font-extrabold uppercase tracking-wide text-primary">{grade} класс</p>
-                <h1 className="font-display text-3xl font-extrabold text-navy sm:text-4xl">{isDiag ? 'Диагностика знаний' : 'Тест по математике'}</h1>
+                <p className="text-sm font-extrabold uppercase tracking-wide text-primary">{x(`${grade} класс`, `${grade}-сынып`)}</p>
+                <h1 className="font-display text-3xl font-extrabold text-navy sm:text-4xl">{isDiag ? x('Диагностика знаний', 'Білімді диагностикалау') : x('Тест по математике', 'Математикадан тест')}</h1>
                 {isDiag
-                  ? <p className="text-muted">{DIAGNOSTICS[grade!].questions.length} вопросов, около {DIAGNOSTICS[grade!].durationMin} минут. Это не просто «верно или неверно»: в конце вы получите подробный отчёт.</p>
+                  ? <p className="text-muted">{x(`${DIAGNOSTICS[grade!].questions.length} вопросов, около ${DIAGNOSTICS[grade!].durationMin} минут. Это не просто «верно или неверно»: в конце вы получите подробный отчёт.`, `${DIAGNOSTICS[grade!].questions.length} сұрақ, шамамен ${DIAGNOSTICS[grade!].durationMin} минут. Бұл жай «дұрыс немесе бұрыс» емес: соңында егжей-тегжейлі есеп аласыз.`)}</p>
                   : <p className="text-muted">10 вопросов с вариантами ответа. Они становятся сложнее от первого к последнему, а часть задач с рисунками и диаграммами. После каждого ответа покажем разбор. Калькулятор не нужен — считай в уме или на бумаге.</p>}
+                {kkMissing && <p role="status" className="rounded-xl border-2 border-amber-200 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-800">Бұл сыныптың қазақша нұсқасы әзірленуде: тест әзірге орыс тілінде өтеді. Қазір қазақша нұсқасы 6-сыныпта бар.</p>}
               </div>
               {isDiag ? (
                 <ul className="grid gap-3 sm:grid-cols-2">
-                  {[['Типы ошибок', 'невнимательность или пробел в знании'], ['Стиль решения', 'скорость, уверенность, внимательность'], ['Карта тем', 'что идёт хорошо, а что нет'], ['Три точки роста', 'и план на неделю для родителей']].map(([a, b]) => (
+                  {(kk ? [['Қате түрлері', 'мұқиятсыздық немесе білімдегі олқылық'], ['Шешу стилі', 'жылдамдық, сенімділік, мұқияттылық'], ['Тақырыптар картасы', 'қайсысы жақсы, қайсысы жоқ'], ['Өсудің үш нүктесі', 'және ата-аналарға арналған апталық жоспар']] : [['Типы ошибок', 'невнимательность или пробел в знании'], ['Стиль решения', 'скорость, уверенность, внимательность'], ['Карта тем', 'что идёт хорошо, а что нет'], ['Три точки роста', 'и план на неделю для родителей']]).map(([a, b]) => (
                     <li key={a} className="rounded-2xl border-2 border-border bg-primary-light px-4 py-3"><p className="font-display text-lg font-extrabold text-navy">{a}</p><p className="text-xs font-bold text-muted">{b}</p></li>
                   ))}
                 </ul>
@@ -207,21 +218,21 @@ export default function PublicTest() {
               <form noValidate onSubmit={(e) => { e.preventDefault(); void start(); }} className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <label className="block space-y-1.5">
-                    <span className="text-sm font-extrabold text-navy">Ваше имя</span>
-                    <input value={name} onChange={(e) => { setName(e.target.value); setFormError(''); }} autoComplete="given-name" maxLength={80} placeholder="Например, Айдар" aria-invalid={Boolean(formError) && name.trim().length < 2}
+                    <span className="text-sm font-extrabold text-navy">{x('Ваше имя', 'Атыңыз')}</span>
+                    <input value={name} onChange={(e) => { setName(e.target.value); setFormError(''); }} autoComplete="given-name" maxLength={80} placeholder={x('Например, Айдар', 'Мысалы, Айдар')} aria-invalid={Boolean(formError) && name.trim().length < 2}
                       className="w-full rounded-2xl border-2 border-border bg-white px-4 py-3 text-lg font-bold text-foreground outline-none transition placeholder:font-semibold placeholder:text-muted/60 focus:border-primary" />
                   </label>
                   <label className="block space-y-1.5">
-                    <span className="text-sm font-extrabold text-navy">Номер телефона</span>
+                    <span className="text-sm font-extrabold text-navy">{x('Номер телефона', 'Телефон нөмірі')}</span>
                     <PhoneInput value={phone} onChange={(d) => { setPhone(d); setFormError(''); }} invalid={Boolean(phoneProblem(phone, Boolean(formError)))}
                       className="w-full rounded-2xl border-2 border-border bg-white px-4 py-3 text-lg font-bold text-foreground outline-none transition placeholder:font-semibold placeholder:text-muted/60 focus:border-primary" />
                   </label>
                 </div>
                 {formError && <p role="alert" className="rounded-xl border-2 border-rose-200 bg-rose-50 px-4 py-2 text-sm font-bold text-rose-700">{formError}</p>}
                 <button type="submit" disabled={sending} className="clay-btn inline-flex w-full items-center justify-center gap-2 bg-primary px-6 py-4 text-lg font-extrabold text-white hover:bg-primary-dark disabled:cursor-wait disabled:opacity-70">
-                  {sending ? <><Loader2 className="h-5 w-5 animate-spin" /> Сохраняем…</> : <>Начать тест <ArrowRight className="h-5 w-5" /></>}
+                  {sending ? <><Loader2 className="h-5 w-5 animate-spin" /> {x('Сохраняем…', 'Сақталуда…')}</> : <>{x('Начать тест', 'Тестті бастау')} <ArrowRight className="h-5 w-5" /></>}
                 </button>
-                <p className="text-center text-xs leading-relaxed text-muted">Указывая имя и номер телефона, вы соглашаетесь на обработку персональных данных.</p>
+                <p className="text-center text-xs leading-relaxed text-muted">{x('Указывая имя и номер телефона, вы соглашаетесь на обработку персональных данных.', 'Аты мен телефон нөмірін көрсету арқылы жеке деректерді өңдеуге келісім бересіз.')}</p>
               </form>
             </motion.section>
           )}
@@ -367,5 +378,6 @@ export default function PublicTest() {
         </AnimatePresence>
       </main>
     </div>
+    </LangProvider>
   );
 }
