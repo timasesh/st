@@ -118,6 +118,14 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
   };
   const sendPlain = async (chatId, text) => (await tgCall('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true })).message_id;
   const fileUrl = async (fileId) => `https://api.telegram.org/file/bot${token}/${(await tgCall('getFile', { file_id: fileId })).file_path}`;
+  /* Аватар пользователя: последнее фото профиля (бот видит его, если пользователь не скрыл настройками приватности). */
+  const profilePhotoUrl = async (userId) => {
+    const result = await tgCall('getUserProfilePhotos', { user_id: Number(userId), limit: 1 });
+    const sizes = result?.photos?.[0];
+    if (!sizes?.length) return '';
+    const pick = sizes.find((p) => p.width >= 160) || sizes[sizes.length - 1];
+    return fileUrl(pick.file_id);
+  };
 
 
   /* ───── приветственное видео для /start ───── */
@@ -361,6 +369,6 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
   const setAdminTeacherId = async (id) => { store.adminTeacherId = id || ''; await save(); };
   return {
     adminTeacherId, setAdminTeacherId, load, ensureStid, ensureAll, stidOf, isLinked, register, setupWebhook, sendToAccount, notifyAdmins,
-    enabled: () => Boolean(token), sendPlain, fileUrl, setCrmHooks: (hooks) => { crmHooks = hooks; },
+    enabled: () => Boolean(token), sendPlain, fileUrl, profilePhotoUrl, setCrmHooks: (hooks) => { crmHooks = hooks; },
   };
 }

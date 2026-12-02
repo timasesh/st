@@ -546,16 +546,46 @@ export function createCrm(deps) {
     }))));
     r.get('/conversations/:id/messages/:messageId/file', wrap(async (req, res) => {
       const message = await core.findMessage(req.params.id, req.params.messageId);
-      const attachment = message?.attachments?.find((a) => a.fileId);
+      const attachment = message?.attachments?.find((a) => a.fileId || a.mediaId);
       const conv = core.maps.conv.get(req.params.id);
-      if (!attachment || conv?.channel !== 'telegram') throw err(404, 'Файл не найден.');
-      const url = await deps.telegram.fileUrl(attachment.fileId);
-      const upstream = await fetch(url);
-      if (!upstream.ok || !upstream.body) throw err(502, 'Telegram не отдал файл.');
-      const type = upstream.headers.get('content-type') || 'application/octet-stream';
+      if (!attachment || !['telegram', 'whatsapp'].includes(conv?.channel)) throw err(404, 'Файл не найден.');
+      let upstream; let type;
+      if (conv.channel === 'telegram' && attachment.fileId) {
+        upstream = await fetch(await deps.telegram.fileUrl(attachment.fileId));
+        if (!upstream.ok || !upstream.body) throw err(502, 'Telegram не отдал файл.');
+        type = upstream.headers.get('content-type') || 'application/octet-stream';
+      } else if (conv.channel === 'whatsapp' && attachment.mediaId) {
+        ({ upstream, mime: type } = await channels.waMedia(attachment.mediaId));
+      } else throw err(404, 'Файл не найден.');
+      type = String(type).split(';')[0].trim() || 'application/octet-stream';
+      /* ogg из Telegram/WhatsApp иногда приходит как application/octet-stream — для голосовых отдаём audio/ogg, иначе плеер не заиграет */
+      if (type === 'application/octet-stream' && (attachment.type === 'voice' || attachment.type === 'audio')) type = attachment.mime || 'audio/ogg';
       const inline = /^(image\/(png|jpe?g|webp|gif)|audio\/|video\/)/.test(type);
       res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox',
         'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(attachment.label || 'file')}` });
+      Readable.fromWeb(upstream.body).pipe(res);
+    }));
+
+    /* Аватар собеседника: Telegram — фото профиля бота-собеседника, Instagram — profile_pic; у WhatsApp API фото нет (фронт покажет инициалы). */
+    const avatarCache = new Map();
+    r.get('/conversations/:id/avatar', wrap(async (req, res) => {
+      const conv = core.maps.conv.get(req.params.id);
+      if (!conv) throw err(404, 'Диалог не найден.');
+      const hit = avatarCache.get(conv.id);
+      let url = hit && Date.now() - hit.at < (hit.url ? 6 : 0.17) * 3600e3 ? hit.url : null;
+      if (url === null) {
+        try {
+          if (conv.channel === 'telegram' && deps.telegram?.profilePhotoUrl) url = await deps.telegram.profilePhotoUrl(conv.externalId);
+          else if (conv.channel === 'instagram') url = await channels.igProfilePic(conv.externalId);
+          else url = '';
+        } catch { url = ''; }
+        avatarCache.set(conv.id, { url, at: Date.now() });
+      }
+      if (!url) return res.status(404).end();
+      const upstream = await fetch(url);
+      const type = upstream.headers.get('content-type') || '';
+      if (!upstream.ok || !upstream.body || !/^image\//.test(type)) { avatarCache.set(conv.id, { url: '', at: Date.now() }); return res.status(404).end(); }
+      res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=21600', 'X-Content-Type-Options': 'nosniff' });
       Readable.fromWeb(upstream.body).pipe(res);
     }));
 

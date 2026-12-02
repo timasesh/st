@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useState, useEffect } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
+import Landing from './landing/Landing';
 const QuizLinkPage = lazy(() => import('./components/QuizLinkPage'));
 const InteractivePlatform = lazy(() => import('./components/InteractivePlatform'));
 const Features = lazy(() => import('./components/Features'));
@@ -279,6 +280,9 @@ export default function App() {
   if (window.location.pathname === '/admin') {
     return withPageLoading(<AdminDashboardPage />);
   }
+
+  /* Новый лендинг. Старая версия для сравнения: /?old */
+  if (!new URLSearchParams(window.location.search).has('old')) return <Landing />;
 
   return (
     <div className="landing-site min-h-screen bg-surface text-foreground font-sans antialiased overflow-x-hidden selection:bg-primary-light selection:text-primary">

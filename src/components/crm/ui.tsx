@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { MessageCircle, X } from 'lucide-react';
 import type { ChannelId, Contact, Lead, StatusId } from './types';
 import { CHANNEL_LABEL, STATUS_COLOR, TYPE_LABEL, TYPE_TONE, formatPhone, initials, sourceLabel, waDigits, waUrl } from './util';
@@ -17,8 +17,15 @@ export function StatusChip({ status }: { status: StatusId }) {
   return <span className="crm-chip" style={{ background: `${STATUS_COLOR[status]}1f`, color: STATUS_COLOR[status] }}>{label}</span>;
 }
 
-export function Avatar({ contact, name }: { contact?: Pick<Contact, 'kind'>; name: string }) {
-  return <span className={`crm-avatar ${contact?.kind === 'student' ? 'student' : ''}`}>{initials(name)}</span>;
+/* src — адрес фото профиля; если фото нет или оно не загрузилось, остаются инициалы. */
+export function Avatar({ contact, name, src }: { contact?: Pick<Contact, 'kind'>; name: string; src?: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  return (
+    <span className={`crm-avatar ${contact?.kind === 'student' ? 'student' : ''}`}>
+      {src && !failed ? <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} /> : initials(name)}
+    </span>
+  );
 }
 
 export function Modal({ title, onClose, children, width = 460 }: { title: string; onClose: () => void; children: ReactNode; width?: number }) {

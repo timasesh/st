@@ -3428,7 +3428,7 @@ const crm = createCrm({
   readLegacy: async () => ({ trialRequests: await readTrialRequests(), intensiveRequests: await readIntensiveRequests(), testLeads: await readTestLeads() }),
   intensiveTopic: (grade) => INTENSIVE.tracks.find((track) => track.grade === Number(grade))?.topic || '',
   notifyAdmins: (text) => identity.notifyAdmins(text),
-  telegram: { enabled: () => identity.enabled(), sendPlain: identity.sendPlain, fileUrl: identity.fileUrl },
+  telegram: { enabled: () => identity.enabled(), sendPlain: identity.sendPlain, fileUrl: identity.fileUrl, profilePhotoUrl: identity.profilePhotoUrl },
 });
 identity.setCrmHooks({ incoming: crm.telegramIncoming, outgoing: crm.telegramOutgoing });
 crm.register(app);

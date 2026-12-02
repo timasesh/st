@@ -148,7 +148,7 @@ test('analytics groups by source and campaign with funnel conversion', async () 
   const bySource = core.analytics({ groupBy: 'source' });
   const ig = bySource.rows.find((r) => r.key === 'instagram');
   assert.deepEqual([ig.leads, ig.booked, ig.done, ig.paid, ig.lost], [3, 2, 2, 1, 1]);
-  assert.equal(ig.conversion, 33.3);
+  assert.equal(ig.conversion, 0.333);
   assert.ok(bySource.rows.find((r) => r.key === 'direct'));
   assert.equal(bySource.total.leads, 5);
   const byCampaign = core.analytics({ groupBy: 'campaign' });

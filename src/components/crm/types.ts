@@ -25,7 +25,7 @@ export type Conversation = {
   id: string; channel: ChannelId; externalId: string; contactId: string; title: string; username: string; phone: string;
   lastAt: string; lastText: string; lastDir: 'in' | 'out'; lastAuto?: boolean; unread: number; archived: boolean; createdAt: string;
 };
-export type Attachment = { type: string; label?: string; fileId?: string; url?: string; mime?: string };
+export type Attachment = { type: string; label?: string; fileId?: string; mediaId?: string; url?: string; mime?: string };
 export type Message = { id: string; seq: number; dir: 'in' | 'out'; text: string; attachments: Attachment[]; at: string; auto: boolean; author: string };
 export type Status = { id: StatusId; label: string };
 export type ChannelState = Record<ChannelId, boolean>;

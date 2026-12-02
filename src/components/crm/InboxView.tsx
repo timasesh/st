@@ -31,6 +31,12 @@ function shortTime(iso: string): string {
   return new Date(iso).toLocaleDateString('ru-RU', { timeZone: 'Asia/Almaty', day: '2-digit', month: '2-digit' });
 }
 
+/* Мессенджеры (WhatsApp, Telegram, Instagram) не сообщают, в сети ли человек, поэтому «в сети» —
+   это «писал(а) нам в последние 5 минут»: так отображается реальная активность, а не вечный зелёный кружок. */
+const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+const isOnline = (c: Pick<Conversation, 'lastDir' | 'lastAt'>, now: number) => c.lastDir === 'in' && now - new Date(c.lastAt).getTime() < ONLINE_WINDOW_MS;
+const avatarUrl = (c: Pick<Conversation, 'id' | 'channel'>) => (c.channel === 'whatsapp' ? undefined : `/api/admin/crm/conversations/${c.id}/avatar`);
+
 /* Ссылки в тексте сообщений становятся кликабельными. */
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]])/g;
 function Linkified({ text }: { text: string }) {
@@ -43,7 +49,14 @@ function Bubble({ message, convId, channel, cont }: { message: Message; convId: 
   return (
     <div className={`crm-msg ${out ? 'out' : 'in'} ${message.auto ? 'auto' : ''} ${cont ? 'cont' : ''} ${message.id.startsWith('tmp-') ? 'crm-msg-pending' : ''}`} title={message.auto ? 'Автоматическое сообщение бота' : undefined}>
       {message.attachments.map((a, i) => {
-        const downloadable = channel === 'telegram' && a.fileId;
+        const downloadable = (channel === 'telegram' && a.fileId) || (channel === 'whatsapp' && a.mediaId);
+        const audioSrc = a.type === 'voice' || a.type === 'audio' ? (downloadable ? fileUrl : a.url) : '';
+        if (audioSrc) return (
+          <div key={i} className="crm-voice">
+            <Mic size={16} aria-hidden />
+            <audio controls preload="none" src={audioSrc} aria-label={a.label || 'Голосовое сообщение'} />
+          </div>
+        );
         if (downloadable && a.type === 'photo') return <a key={i} href={fileUrl} target="_blank" rel="noreferrer"><img className="att" src={fileUrl} alt={a.label || 'Фото'} loading="lazy" /></a>;
         const icon = a.type === 'voice' || a.type === 'audio' ? <Mic size={14} /> : a.type === 'document' ? <FileText size={14} /> : <Paperclip size={14} />;
         return downloadable || a.url
@@ -71,7 +84,7 @@ function SidePanel({ conv, contact, leads, phone }: { conv: Conversation; contac
   return (
     <div className="crm-side">
       <div className="crm-side-hero">
-        <Avatar contact={contact} name={displayName(contact)} />
+        <Avatar contact={contact} name={displayName(contact)} src={avatarUrl(conv)} />
         <strong>{displayName(contact)}</strong>
         <span className="crm-muted">{contact ? (contact.kind === 'parent' ? 'Родитель' : 'Ученик') : 'Новый контакт'}{conv.username ? ` · @${conv.username}` : ''}</span>
         <div className="crm-side-phones">{phones.map((p) => <PhoneLink key={p} phone={p} className="pill" />)}</div>
@@ -99,6 +112,8 @@ function SidePanel({ conv, contact, leads, phone }: { conv: Conversation; contac
 export function InboxView() {
   const { convs, convMap, contactMap, leads, channels, nav, go, upsertConv, subscribeMessages, toast } = useCrm();
   const channel: ChannelId = nav.channel || (nav.convId && convMap[nav.convId]?.channel) || 'whatsapp';
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(t); }, []);
   const [query, setQuery] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -255,7 +270,7 @@ export function InboxView() {
                 const name = person?.name || c.title;
                 return (
                   <button key={c.id} type="button" className="crm-conv" aria-current={selectedId === c.id} onClick={() => go({ convId: c.id, channel })}>
-                    <span className="crm-av"><Avatar contact={person} name={name} /><i className={`dot ${c.channel}`} /></span>
+                    <span className="crm-av"><Avatar contact={person} name={name} src={avatarUrl(c)} />{isOnline(c, now) && <i className="dot online" title="Сейчас на связи: писал(а) менее 5 минут назад" />}</span>
                     <span className="body">
                       <span className="top"><strong>{name}</strong><time className={c.unread > 0 ? 'new' : ''}>{shortTime(c.lastAt)}</time></span>
                       <span className="bot">
@@ -281,11 +296,12 @@ export function InboxView() {
                 <header className="crm-chat-head">
                   <button type="button" className="crm-btn icon sm crm-back" aria-label="К списку диалогов" onClick={() => go({ convId: undefined })}><ArrowLeft size={16} /></button>
                   <button type="button" className="crm-btn icon sm crm-listtoggle" title={listHidden ? 'Показать список диалогов' : 'Скрыть список диалогов'} aria-label={listHidden ? 'Показать список диалогов' : 'Скрыть список диалогов'} onClick={toggleList}>{listHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}</button>
-                  <span className="crm-av"><Avatar contact={contact} name={contact?.name || selected.title} /><i className={`dot ${channel}`} /></span>
+                  <span className="crm-av"><Avatar contact={contact} name={contact?.name || selected.title} src={avatarUrl(selected)} />{isOnline(selected, now) && <i className="dot online" title="Сейчас на связи: писал(а) менее 5 минут назад" />}</span>
                   <div className="who">
                     <strong>{contact?.name || selected.title}</strong>
                     <span className="sub">
                       <Chip tone={channel === 'telegram' ? 'sky' : channel === 'whatsapp' ? 'ok' : 'violet'}>{CHANNEL_LABEL[channel]}</Chip>
+                      {isOnline(selected, now) && <span className="crm-online-label">на связи</span>}
                       {phone && <PhoneLink phone={phone} />}
                       {selected.username && <span className="crm-muted">@{selected.username}</span>}
                     </span>

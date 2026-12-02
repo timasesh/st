@@ -160,5 +160,22 @@ export function createChannels({ env = process.env, telegram, fetchImpl = (...ar
   const igSubscribe = () => graph(`https://${ig.host}/${version}/${igId || 'me'}/subscribed_apps?subscribed_fields=messages`, ig.token, {});
   const igDiagnose = () => ({ INSTAGRAM_TOKEN: Boolean(ig.token), INSTAGRAM_ACCOUNT_ID: igId || false, INSTAGRAM_VERIFY_TOKEN: Boolean(ig.verify), secrets: secrets.length, host: ig.host, webhookUrl: '/api/crm/webhooks/instagram' });
 
-  return { igInfo, igSubscribe, igDiagnose, warm, wabaInfo, subscribeWaba, diagnose, hasAppSecret, checkMeta, status, verifySignature, verifyChallenge, parseWhatsApp, parseInstagram, send, waVerify: wa.verify, igVerify: ig.verify };
+  /* Голосовые и другие вложения WhatsApp: Graph отдаёт временную ссылку, скачивать нужно с токеном. */
+  async function waMedia(mediaId) {
+    if (!wa.token) throw new HttpError(503, 'WhatsApp не подключён.');
+    if (!/^\d{5,40}$/.test(String(mediaId))) throw new HttpError(400, 'Некорректный идентификатор файла.');
+    const meta = await graphGet(`${mediaId}`);
+    if (!meta?.url) throw new HttpError(404, 'Файл недоступен — возможно, срок хранения в Meta истёк.');
+    const upstream = await fetchImpl(meta.url, { headers: { Authorization: `Bearer ${wa.token}` } });
+    if (!upstream.ok || !upstream.body) throw new HttpError(502, 'Meta не отдала файл.');
+    return { upstream, mime: meta.mime_type || upstream.headers.get('content-type') || 'application/octet-stream' };
+  }
+  /* Аватар собеседника в Instagram (WhatsApp Cloud API фото профиля не отдаёт). */
+  async function igProfilePic(igsid) {
+    if (!ig.token || !/^\d{5,40}$/.test(String(igsid))) return '';
+    const data = await igGet(`${igsid}?fields=profile_pic`).catch(() => null);
+    return data?.profile_pic || '';
+  }
+
+  return { waMedia, igProfilePic, igInfo, igSubscribe, igDiagnose, warm, wabaInfo, subscribeWaba, diagnose, hasAppSecret, checkMeta, status, verifySignature, verifyChallenge, parseWhatsApp, parseInstagram, send, waVerify: wa.verify, igVerify: ig.verify };
 }
