@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from 'react';
+import { enableMobileAdmin } from './tgAdminMobile';
+import './tgAdmin.css';
 
 /* Админ-панель внутри Telegram: тот же интерфейс и функции, что на сайте (/admin). Вход — по Telegram, после отправки боту кода администратора. */
 const AdminDashboardPage = lazy(() => import('../components/AuthPages').then((module) => ({ default: module.AdminDashboardPage })));
@@ -7,6 +9,7 @@ const box: CSSProperties = { minHeight: '100dvh', display: 'grid', placeItems: '
 
 export default function TgAdmin() {
   const [state, setState] = useState<'loading' | 'ok' | 'denied'>('loading');
+  useEffect(() => enableMobileAdmin(), []); // на телефоне таблицы становятся карточками, меню прокручивается
   useEffect(() => {
     const tg = (window as any).Telegram?.WebApp;
     try { tg?.ready?.(); tg?.expand?.(); tg?.disableVerticalSwipes?.(); } catch { /* не критично */ }
