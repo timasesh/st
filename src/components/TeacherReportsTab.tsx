@@ -21,6 +21,8 @@ function ReportForm({ slot, reasons, onSubmit }: { slot: ReportSlot; reasons: Ab
   const [error, setError] = useState('');
 
   const t = slot.test;
+  const trial = slot.trial; // пробный урок: без оценки за Д/З, вместо темы — результаты диагностики
+  const topicMax = trial ? 1000 : 200;
   const autoBlocked = attendance === true && !!t && !manualTest && t.state === 'pending'; // тест важен только если ученик был
   const picked = reasons.find((r) => r.label === reason);
 
@@ -32,16 +34,16 @@ function ReportForm({ slot, reasons, onSubmit }: { slot: ReportSlot; reasons: Ab
     if (attendance === false) {
       if (!reason) { setError('Выберите причину отсутствия.'); return; }
     } else {
-      if (!noHw && !pct(hw)) { setError('Оценка за Д/З: целое число от 0 до 100 (или отметьте, что Д/З не задавалось).'); return; }
+      if (!trial && !noHw && !pct(hw)) { setError('Оценка за Д/З: целое число от 0 до 100 (или отметьте, что Д/З не задавалось).'); return; }
       if (t && !manualTest && t.state === 'pending') { setError('Тест ещё идёт. Дождитесь, пока ученик его сдаст, или отметьте «Оценка за урок» и введите оценку вручную.'); return; }
       if ((manualTest || !t) && (t || testGrade.trim() !== '') && !pct(testGrade)) { setError('Оценка за урок: целое число от 0 до 100.'); return; }
-      if (!topic.trim() || topic.trim().length > 200) { setError('Тема урока: от 1 до 200 символов.'); return; }
+      if (!topic.trim() || topic.trim().length > topicMax) { setError(trial ? 'Результаты диагностики: от 1 до 1000 символов.' : 'Тема урока: от 1 до 200 символов.'); return; }
       if (!next.trim() || next.trim().length > 200) { setError('Д/З на следующее занятие: от 1 до 200 символов (если задания нет, напишите «Нет»).'); return; }
     }
     setError('');
     onSubmit({
       subjectId: slot.subjectId, lessonId: slot.lessonId, date: slot.date, attendance, reason,
-      homeworkGrade: noHw ? null : hw === '' ? null : Number(hw), noHomeworkGrade: noHw, topic, nextHomework: next,
+      homeworkGrade: trial || noHw ? null : hw === '' ? null : Number(hw), noHomeworkGrade: trial || noHw, topic, nextHomework: next,
       testMode: manualTest ? 'manual' : 'auto', testGrade: testGrade === '' ? null : Number(testGrade),
     });
   };
@@ -74,11 +76,11 @@ function ReportForm({ slot, reasons, onSubmit }: { slot: ReportSlot; reasons: Ab
       )}
 
       {attendance === true && <>
-        <div>
+        {!trial && <div>
           <label className="rpt-label" htmlFor={`hw-${slot.key}`}>Оценка за Д/З, %</label>
           <input id={`hw-${slot.key}`} type="number" inputMode="numeric" min={0} max={100} step={1} disabled={noHw} required={!noHw} value={hw} onChange={(e) => setHw(e.target.value)} placeholder="от 0 до 100" className="rpt-field" />
           <label className="rpt-check"><input type="checkbox" checked={noHw} onChange={(e) => setNoHw(e.target.checked)} />Д/З не задавалось</label>
-        </div>
+        </div>}
 
         <div>
           <span className="rpt-label">Оценка за тест</span>
@@ -93,9 +95,11 @@ function ReportForm({ slot, reasons, onSubmit }: { slot: ReportSlot; reasons: Ab
         </div>
 
         <div className="span2">
-          <label className="rpt-label" htmlFor={`topic-${slot.key}`}>Тема урока</label>
-          <input id={`topic-${slot.key}`} required maxLength={200} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Тема и пройденный материал" className="rpt-field" />
-          <p className="rpt-hint" style={{ textAlign: 'right', marginTop: 4 }}>{topic.length}/200</p>
+          <label className="rpt-label" htmlFor={`topic-${slot.key}`}>{trial ? 'Результаты диагностики' : 'Тема урока'}</label>
+          {trial
+            ? <textarea id={`topic-${slot.key}`} required maxLength={topicMax} rows={3} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Уровень ученика, сильные стороны, пробелы, что выявила диагностика" className="rpt-field" style={{ resize: 'none' }} />
+            : <input id={`topic-${slot.key}`} required maxLength={topicMax} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Тема и пройденный материал" className="rpt-field" />}
+          <p className="rpt-hint" style={{ textAlign: 'right', marginTop: 4 }}>{topic.length}/{topicMax}</p>
         </div>
         <div className="span2">
           <label className="rpt-label" htmlFor={`next-${slot.key}`}>Д/З на следующее занятие</label>

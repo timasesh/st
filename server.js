@@ -3054,11 +3054,12 @@ app.post('/api/teacher/reports', async (req, res) => {
     } else {
       const topic = typeof b.topic === 'string' ? b.topic.trim() : '';
       const nextHomework = typeof b.nextHomework === 'string' ? b.nextHomework.trim() : '';
-      if (!topic || topic.length > 200) return res.status(400).json({ error: 'Тема урока: от 1 до 200 символов.' });
+      const topicMax = slot.trial ? 1000 : 200;
+      if (!topic || topic.length > topicMax) return res.status(400).json({ error: slot.trial ? 'Результаты диагностики: от 1 до 1000 символов.' : 'Тема урока: от 1 до 200 символов.' });
       if (!nextHomework || nextHomework.length > 200) return res.status(400).json({ error: 'Д/З на следующее занятие: от 1 до 200 символов (если задания нет, напишите «Нет»).' });
       entry.counted = true;
       entry.topic = topic; entry.nextHomework = nextHomework;
-      if (!b.noHomeworkGrade) {
+      if (!slot.trial && !b.noHomeworkGrade) { // на пробном уроке Д/З не оценивается
         const hw = percentOrNull(b.homeworkGrade);
         if (hw === null || Number.isNaN(hw)) return res.status(400).json({ error: 'Оценка за Д/З: целое число от 0 до 100 (или отметьте, что Д/З не задавалось).' });
         entry.homeworkGrade = `${hw}%`;
