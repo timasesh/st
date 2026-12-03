@@ -275,7 +275,11 @@ export function createCrm(deps) {
     const { firstName, lastName } = splitName(body.studentName || lead.studentName || lead.parentName);
     if (!firstName) throw err(400, 'Укажите имя ученика в заявке.');
     if (!lead.phone) throw err(400, 'В заявке нет телефона родителя.');
-    const studentClass = body.studentClass || (lead.grade ? `${lead.grade} класс` : '');
+    const contactGrade = lead.contactId ? core.maps.contact.get(lead.contactId)?.grade : null;
+    const chosen = parseInt(String(body.studentClass || ''), 10);
+    const gradeNum = Number.isInteger(chosen) && chosen >= 1 && chosen <= 11 ? chosen : (Number(lead.grade) || Number(contactGrade) || 0);
+    if (!gradeNum || gradeNum > 11) throw err(400, 'Укажите класс ученика.');
+    const studentClass = `${gradeNum} класс`;
     const trial = await deps.createTrialLesson({
       firstName, lastName, studentClass, parentPhone: lead.phone, teacherId: body.teacherId, day: body.day, hour: body.hour,
       lessonLink: body.lessonLink || '', lessonDescription: body.lessonDescription || '',
@@ -283,6 +287,7 @@ export function createCrm(deps) {
     await core.exclusive(async () => {
       const fresh = core.getLead(leadId);
       fresh.trialLessonId = trial.id;
+      if (fresh.grade !== gradeNum) fresh.grade = gradeNum; /* класс в заявке = класс в расписании */
       await core.put('lead', fresh);
     });
     await syncNow();
