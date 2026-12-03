@@ -380,10 +380,25 @@ export function createCrm(deps) {
     /* ещё и PIN-код: без него вся CRM (заявки, чаты, задачи, живой поток) отвечает 423 */
     if (requireCrmAccess) r.use(requireCrmAccess);
 
+    /* названия колонок воронки: можно переименовать (хранится в meta.statusLabels), id не меняются */
+    const statusList = () => { const custom = core.meta().statusLabels || {}; return STATUSES.map((s) => ({ ...s, label: custom[s.id] || s.label })); };
+    r.patch('/statuses/:id', wrap(async (req, res) => {
+      const base = STATUSES.find((s) => s.id === req.params.id);
+      if (!base) throw err(404, 'Такой колонки нет.');
+      const label = clip(String(req.body?.label ?? ''), 40).trim();
+      await core.exclusive(async () => {
+        const m = core.meta();
+        const next = { ...(m.statusLabels || {}) };
+        if (!label || label === base.label) delete next[base.id]; else next[base.id] = label;
+        m.statusLabels = next;
+        await core.saveMeta();
+      });
+      res.json({ statuses: statusList() });
+    }));
     r.get('/bootstrap', wrap(async (_req, res) => {
       await ensureFresh();
       res.json({
-        statuses: STATUSES, channels: channels.status(), serverTime: now(),
+        statuses: statusList(), channels: channels.status(), serverTime: now(),
         leads: sortedLeads(), contacts: [...core.maps.contact.values()],
         conversations: [...core.maps.conv.values()].map((c) => core.view('conv', c)).sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt))),
         duplicates: core.findDuplicates().length,

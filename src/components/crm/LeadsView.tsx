@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type TouchEvent as RTouchEvent } from 'react';
 import { CalendarClock, Check, CheckSquare, Copy, Download, LayoutGrid, List, MessageCircle, Plus, Search, Trash2 } from 'lucide-react';
 import { crmApi, crmDownload } from './api';
 import { useCrm } from './store';
@@ -66,9 +66,32 @@ function NewLeadDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function LeadCard({ lead, unread, dragging, selecting, picked, onDragStart, onDragEnd, onOpen }: { lead: Lead; unread: boolean; dragging: boolean; selecting: boolean; picked: boolean; onDragStart: (e: DragEvent) => void; onDragEnd: () => void; onOpen: () => void }) {
+const canEditNames = () => { try { return window.matchMedia('(hover: hover) and (pointer: fine)').matches; } catch { return false; } };
+const isTouchUi = () => { try { return window.matchMedia('(pointer: coarse)').matches; } catch { return false; } };
+
+/* название колонки: на ноутбуке клик по тексту превращает его в поле; Enter / уход из поля — сохранить, Esc — отмена */
+function ColumnTitle({ id, label }: { id: string; label: string }) {
+  const { setStatuses, toast } = useCrm();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(label);
+  const editable = canEditNames();
+  if (!editing || !editable) {
+    return <span className={editable ? 'crm-col-title editable' : 'crm-col-title'} title={editable ? 'Нажмите, чтобы переименовать' : undefined} onClick={() => { if (editable) { setValue(label); setEditing(true); } }}>{label}</span>;
+  }
+  const save = async () => {
+    setEditing(false);
+    const next = value.trim();
+    if (next === label) return;
+    try { const out = await crmApi<{ statuses: { id: StatusId; label: string }[] }>(`/statuses/${id}`, { method: 'PATCH', body: { label: next } }); setStatuses(out.statuses); }
+    catch (reason) { toast(reason instanceof Error ? reason.message : 'Не удалось сохранить название', 'bad'); }
+  };
+  return <input className="crm-col-input" value={value} maxLength={40} autoFocus onFocus={(e) => e.currentTarget.select()} onChange={(e) => setValue(e.target.value)} onBlur={() => void save()}
+    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') { setValue(label); setEditing(false); } }} aria-label="Название колонки" />;
+}
+
+function LeadCard({ lead, unread, dragging, selecting, picked, onDragStart, onDragEnd, onOpen, onTouchStart }: { lead: Lead; unread: boolean; dragging: boolean; selecting: boolean; picked: boolean; onDragStart: (e: DragEvent) => void; onDragEnd: () => void; onOpen: () => void; onTouchStart: (e: RTouchEvent) => void }) {
   return (
-    <button type="button" className={`crm-lead ${dragging ? 'dragging' : ''} ${selecting ? 'selectable' : ''} ${picked ? 'picked' : ''}`} draggable={!selecting} onDragStart={onDragStart} onDragEnd={onDragEnd} onClick={onOpen} aria-pressed={selecting ? picked : undefined}>
+    <button type="button" data-lead={lead.id} onTouchStart={onTouchStart} onContextMenu={(e) => { if (isTouchUi()) e.preventDefault(); }} className={`crm-lead ${dragging ? 'dragging' : ''} ${selecting ? 'selectable' : ''} ${picked ? 'picked' : ''}`} draggable={!selecting && !isTouchUi()} onDragStart={onDragStart} onDragEnd={onDragEnd} onClick={onOpen} aria-pressed={selecting ? picked : undefined}>
       {selecting && <span className={`crm-pick ${picked ? 'on' : ''}`} aria-hidden>{picked && <Check size={14} strokeWidth={3.5} />}</span>}
       <div className="name">#{lead.number} · {leadTitle(lead)}{unread && <span className="crm-new-dot" title="Есть непрочитанное сообщение" />}</div>
       {lead.parentName && lead.studentName && <div className="crm-muted" style={{ fontSize: 12 }}>Родитель: {lead.parentName}</div>}
@@ -175,6 +198,54 @@ export function LeadsView() {
   };
   const openLead = nav.leadId ? leads.find((l) => l.id === nav.leadId) : undefined;
 
+  /* телефон: зажать карточку на ~0,4 с — и тащить к нужной колонке (у границ доска сама прокручивается) */
+  const boardRef = useRef<HTMLDivElement>(null);
+  const dropRef = useRef<(id: string, status: StatusId) => void>(() => {});
+  dropRef.current = (id, status) => { if (status === 'lost') setLostFor(id); else void moveTo(id, status); };
+  const startTouch = (e: RTouchEvent, lead: Lead) => {
+    if (selecting || e.touches.length !== 1) return;
+    const card = e.currentTarget as HTMLElement;
+    const t0 = e.touches[0];
+    let active = false; let x = t0.clientX; let y = t0.clientY; let ghost: HTMLElement | null = null; let loop = 0; let offX = 0; let offY = 0;
+    const colAt = () => (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>('[data-col]')?.dataset.col as StatusId | undefined;
+    const place = () => { if (ghost) ghost.style.transform = `translate(${x - offX}px, ${y - offY}px) rotate(2deg)`; };
+    const cleanup = () => {
+      window.clearTimeout(timer); window.clearInterval(loop);
+      document.removeEventListener('touchmove', move); document.removeEventListener('touchend', end); document.removeEventListener('touchcancel', end);
+      ghost?.remove(); ghost = null; setDragId(null); setOverCol(null);
+    };
+    const timer = window.setTimeout(() => {
+      active = true; navigator.vibrate?.(25);
+      const rect = card.getBoundingClientRect(); offX = x - rect.left; offY = y - rect.top;
+      ghost = card.cloneNode(true) as HTMLElement;
+      Object.assign(ghost.style, { position: 'fixed', left: '0', top: '0', width: `${rect.width}px`, zIndex: '9999', pointerEvents: 'none', opacity: '.92', boxShadow: '0 12px 28px rgba(0,0,0,.28)', margin: '0' });
+      document.body.appendChild(ghost); place(); setDragId(lead.id);
+      loop = window.setInterval(() => {
+        const board = boardRef.current; if (!board) return;
+        const r = board.getBoundingClientRect();
+        if (x < r.left + 50) board.scrollLeft -= 14; else if (x > r.right - 50) board.scrollLeft += 14;
+        if (y < 90) window.scrollBy(0, -10); else if (y > window.innerHeight - 90) window.scrollBy(0, 10);
+        setOverCol(colAt() || null);
+      }, 24);
+    }, 380);
+    const move = (ev: TouchEvent) => {
+      const t = ev.touches[0]; if (!t) return;
+      if (!active) { if (Math.hypot(t.clientX - t0.clientX, t.clientY - t0.clientY) > 10) cleanup(); return; }
+      ev.preventDefault(); x = t.clientX; y = t.clientY; place();
+    };
+    const end = (ev: TouchEvent) => {
+      if (active) {
+        ev.preventDefault();
+        const target = ev.type === 'touchend' ? colAt() : undefined;
+        cleanup();
+        if (target) dropRef.current(lead.id, target);
+      } else cleanup();
+    };
+    document.addEventListener('touchmove', move, { passive: false });
+    document.addEventListener('touchend', end, { passive: false });
+    document.addEventListener('touchcancel', end);
+  };
+
   return (
     <div>
       <div className="crm-toolbar">
@@ -197,17 +268,17 @@ export function LeadsView() {
       </div>
 
       {!filtered.length && mode === 'list' ? <Empty title={archived ? 'Архив пуст' : 'Заявок не найдено'} text="Новые заявки с форм сайта, из мессенджеров и созданные вручную появятся здесь." /> : mode === 'board' ? (
-        <div className="crm-board">
+        <div className="crm-board" ref={boardRef}>
           {statuses.map((status) => {
             const items = filtered.filter((l) => l.status === status.id);
             return (
-              <section key={status.id} className={`crm-col ${overCol === status.id ? 'over' : ''}`}
+              <section key={status.id} data-col={status.id} className={`crm-col ${overCol === status.id ? 'over' : ''}`}
                 onDragOver={(e) => { e.preventDefault(); if (overCol !== status.id) setOverCol(status.id); }} onDragLeave={() => setOverCol((c) => (c === status.id ? null : c))} onDrop={(e) => { e.preventDefault(); drop(status.id); }}>
-                <div className="crm-col-head"><span><i className="dot" style={{ background: STATUS_COLOR[status.id] }} />{status.label}</span><Chip>{items.length}</Chip></div>
+                <div className="crm-col-head"><span><i className="dot" style={{ background: STATUS_COLOR[status.id] }} /><ColumnTitle id={status.id} label={status.label} /></span><Chip>{items.length}</Chip></div>
                 {items.map((lead) => (
                   <LeadCard key={lead.id} lead={lead} unread={unreadByContact.has(lead.contactId)} dragging={dragId === lead.id} selecting={selecting} picked={picked.has(lead.id)}
                     onDragStart={(e) => { dragRef.current = lead.id; setDragId(lead.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', lead.id); }}
-                    onDragEnd={() => { setDragId(null); setOverCol(null); }} onOpen={() => (selecting ? toggle(lead.id) : go({ leadId: lead.id }))} />
+                    onTouchStart={(e) => startTouch(e, lead)} onDragEnd={() => { setDragId(null); setOverCol(null); }} onOpen={() => (selecting ? toggle(lead.id) : go({ leadId: lead.id }))} />
                 ))}
                 {!items.length && <div className="crm-muted" style={{ padding: '18px 6px', textAlign: 'center', fontSize: 13 }}>Пусто</div>}
               </section>

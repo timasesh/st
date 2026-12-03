@@ -10,7 +10,7 @@ type Bootstrap = { statuses: Status[]; channels: ChannelState; leads: Lead[]; co
 
 type Ctx = {
   ready: boolean; error: string; live: boolean;
-  statuses: Status[]; channels: ChannelState;
+  statuses: Status[]; setStatuses: (s: Status[]) => void; channels: ChannelState;
   leads: Lead[]; leadMap: Record<string, Lead>;
   contacts: Contact[]; contactMap: Record<string, Contact>;
   convs: Conversation[]; convMap: Record<string, Conversation>;
@@ -122,7 +122,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
   const unreadTotal = useMemo(() => convs.reduce((sum, c) => sum + (c.unread || 0), 0), [convs]);
 
   const value: Ctx = {
-    ready, error, live, statuses, channels, leads, leadMap, contacts, contactMap, convs, convMap, dupCount, setDupCount, unreadTotal, nav, go,
+    ready, error, live, statuses, setStatuses, channels, leads, leadMap, contacts, contactMap, convs, convMap, dupCount, setDupCount, unreadTotal, nav, go,
     upsertLead: (lead) => setLeadMap((m) => ({ ...m, [lead.id]: lead })),
     dropLeads: (ids) => setLeadMap((m) => { const next = { ...m }; for (const id of ids) delete next[id]; return next; }),
     upsertContact: (contact) => setContactMap((m) => ({ ...m, [contact.id]: contact })),

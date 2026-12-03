@@ -20,6 +20,14 @@
 .crm-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
 .crm-tabs { display: flex; gap: 4px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
 .crm-tab { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-weight: 700; cursor: pointer; white-space: nowrap; }
+/* вкладки листаются по горизонтали, если не влезают */
+.crm-tabs { max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x; }
+.crm-tabs::-webkit-scrollbar { display: none; }
+.crm-tab { flex: none; scroll-snap-align: center; }
+@media (max-width: 760px) {
+  .crm-toolbar > .crm-tabs { flex: 1 1 100%; }
+  .crm-toolbar > .crm-row { width: 100%; justify-content: space-between; }
+}
 .crm-tab:hover { background: var(--soft); color: var(--ink); }
 .crm-tab[aria-selected="true"] { background: var(--brand); color: var(--brand-ink); }
 .crm-badge { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--bad); color: #fff; font-size: 11px; font-weight: 800; text-align: center; }
@@ -354,3 +362,12 @@
 .crm-table tr.picked td { background: var(--brand-soft); }
 .crm-selbar { position: sticky; bottom: 16px; z-index: 30; margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--card); border: 1px solid var(--brand); border-radius: 14px; box-shadow: 0 10px 30px rgba(15, 23, 42, .18); }
 .crm-app:has(.crm-selbar) .crm-toast { bottom: 92px; }
+
+/* переименование колонок воронки (ноутбук) и перетаскивание карточек пальцем (телефон) */
+.crm-col-title.editable { cursor: text; border-radius: 6px; padding: 1px 4px; margin: -1px -4px; }
+.crm-col-title.editable:hover { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+.crm-col-input { width: 170px; max-width: 100%; padding: 2px 6px; border: 1px solid var(--brand); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; font-weight: 800; outline: none; }
+@media (pointer: coarse) {
+  .crm-lead { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
+.crm-lead.dragging { opacity: .35; }

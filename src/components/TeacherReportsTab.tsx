@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, Radio } from 'lucide-react';
 
 export type ReportSlot = {
@@ -9,7 +9,7 @@ export type ReportSlot = {
 export type AbsenceReason = { label: string; counted: boolean };
 const dateRu = (key: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'long' }).format(new Date(`${key}T12:00:00Z`));
 
-function ReportForm({ slot, reasons, onSaved }: { slot: ReportSlot; reasons: AbsenceReason[]; onSaved: () => void }) {
+function ReportForm({ slot, reasons, onSubmit }: { slot: ReportSlot; reasons: AbsenceReason[]; onSubmit: (body: Record<string, unknown>) => void }) {
   const [attendance, setAttendance] = useState<boolean | null>(null);
   const [reason, setReason] = useState('');
   const [hw, setHw] = useState('');
@@ -18,29 +18,32 @@ function ReportForm({ slot, reasons, onSaved }: { slot: ReportSlot; reasons: Abs
   const [next, setNext] = useState('');
   const [manualTest, setManualTest] = useState(!slot.test);
   const [testGrade, setTestGrade] = useState('');
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const t = slot.test;
   const autoBlocked = attendance === true && !!t && !manualTest && t.state === 'pending'; // тест важен только если ученик был
   const picked = reasons.find((r) => r.label === reason);
 
-  const submit = async (e: React.FormEvent) => {
+  /* проверяем все поля сразу на месте, как на сервере; отправка уходит в фон */
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    const pct = (v: string) => v.trim() !== '' && /^\d{1,3}$/.test(v.trim()) && Number(v) <= 100;
     if (attendance === null) { setError('Отметьте посещаемость: да или нет.'); return; }
-    setBusy(true); setError('');
-    try {
-      const body = {
-        subjectId: slot.subjectId, lessonId: slot.lessonId, date: slot.date, attendance, reason,
-        homeworkGrade: noHw ? null : hw === '' ? null : Number(hw), noHomeworkGrade: noHw, topic, nextHomework: next,
-        testMode: manualTest ? 'manual' : 'auto', testGrade: testGrade === '' ? null : Number(testGrade),
-      };
-      const r = await fetch('/api/teacher/reports', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || 'Не удалось сохранить отчёт.');
-      onSaved();
-    } catch (err) { setError(err instanceof Error ? err.message : 'Не удалось сохранить отчёт.'); }
-    finally { setBusy(false); }
+    if (attendance === false) {
+      if (!reason) { setError('Выберите причину отсутствия.'); return; }
+    } else {
+      if (!noHw && !pct(hw)) { setError('Оценка за Д/З: целое число от 0 до 100 (или отметьте, что Д/З не задавалось).'); return; }
+      if (t && !manualTest && t.state === 'pending') { setError('Тест ещё идёт. Дождитесь, пока ученик его сдаст, или отметьте «Оценка за урок» и введите оценку вручную.'); return; }
+      if ((manualTest || !t) && (t || testGrade.trim() !== '') && !pct(testGrade)) { setError('Оценка за урок: целое число от 0 до 100.'); return; }
+      if (!topic.trim() || topic.trim().length > 200) { setError('Тема урока: от 1 до 200 символов.'); return; }
+      if (!next.trim() || next.trim().length > 200) { setError('Д/З на следующее занятие: от 1 до 200 символов (если задания нет, напишите «Нет»).'); return; }
+    }
+    setError('');
+    onSubmit({
+      subjectId: slot.subjectId, lessonId: slot.lessonId, date: slot.date, attendance, reason,
+      homeworkGrade: noHw ? null : hw === '' ? null : Number(hw), noHomeworkGrade: noHw, topic, nextHomework: next,
+      testMode: manualTest ? 'manual' : 'auto', testGrade: testGrade === '' ? null : Number(testGrade),
+    });
   };
 
   const seg = (val: boolean, label: string) => (
@@ -48,7 +51,7 @@ function ReportForm({ slot, reasons, onSaved }: { slot: ReportSlot; reasons: Abs
   );
 
   return (
-    <form onSubmit={submit} className="rpt-form">
+    <form onSubmit={submit} noValidate className="rpt-form">
       <div className="span2">
         <span className="rpt-label">Посещаемость</span>
         <div className="rpt-seg-row">{seg(true, 'Да, ученик был')}{seg(false, 'Нет, ученика не было')}</div>
@@ -104,7 +107,7 @@ function ReportForm({ slot, reasons, onSaved }: { slot: ReportSlot; reasons: Abs
       {error && <p role="alert" className="rpt-note no span2">{error}</p>}
       {attendance !== null && (
         <div className="span2" style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <button type="submit" disabled={busy || autoBlocked} className="rpt-btn">{busy ? 'Сохраняем…' : 'Сохранить отчёт'}</button>
+          <button type="submit" disabled={autoBlocked} className="rpt-btn">Сохранить отчёт</button>
         </div>
       )}
     </form>
@@ -117,16 +120,44 @@ export default function TeacherReportsTab({ onCount }: { onCount?: (n: number) =
   const [error, setError] = useState('');
   const [openKey, setOpenKey] = useState('');
   const [saved, setSaved] = useState('');
+  const inflight = useRef(new Set<string>());
 
   const load = useCallback(async () => {
     try {
       const r = await fetch('/api/teacher/reports', { credentials: 'same-origin', cache: 'no-store' });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'Не удалось загрузить отчёты.');
-      setSlots(d.pending || []); setReasons(d.absenceReasons || []); setError('');
-      onCount?.((d.pending || []).length);
+      const list: ReportSlot[] = (d.pending || []).filter((x: ReportSlot) => !inflight.current.has(x.key));
+      setSlots(list); setReasons(d.absenceReasons || []); setError('');
+      onCount?.(list.length);
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось загрузить отчёты.'); }
   }, [onCount]);
+
+  /* отчёт сразу исчезает из списка как заполненный, а на сервер уходит в фоне; при ошибке вернётся с понятным сообщением */
+  const send = (slot: ReportSlot, body: Record<string, unknown>) => {
+    inflight.current.add(slot.key);
+    const left = (slots || []).filter((x) => x.key !== slot.key);
+    setSlots(left); onCount?.(left.length);
+    setOpenKey(''); setError(''); setSaved(`Отчёт по ученику ${slot.studentName} принят.`);
+    void (async () => {
+      try {
+        const r = await fetch('/api/teacher/reports', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || 'Не удалось сохранить отчёт.');
+        inflight.current.delete(slot.key);
+      } catch (e) {
+        inflight.current.delete(slot.key);
+        setSaved('');
+        setError(`Отчёт по ученику ${slot.studentName} не сохранился: ${e instanceof Error ? e.message : 'ошибка сети'} Заполните его ещё раз.`);
+      }
+      void load();
+    })();
+  };
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (inflight.current.size) { e.preventDefault(); e.returnValue = ''; } };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
 
   useEffect(() => { void load(); const t = window.setInterval(() => void load(), 30000); return () => window.clearInterval(t); }, [load]);
 
@@ -161,7 +192,7 @@ export default function TeacherReportsTab({ onCount }: { onCount?: (n: number) =
                 </div>
                 <button type="button" onClick={() => { setOpenKey(open ? '' : s.key); setSaved(''); }} aria-expanded={open} className="rpt-btn"><ClipboardCheck className="h-4 w-4" />{open ? 'Свернуть' : 'Заполнить отчёт'}</button>
               </div>
-              {open && <ReportForm slot={s} reasons={reasons} onSaved={() => { setOpenKey(''); setSaved(`Отчёт по ученику ${s.studentName} сохранён.`); void load(); }} />}
+              {open && <ReportForm slot={s} reasons={reasons} onSubmit={(body) => send(s, body)} />}
             </div>
           );
         })}

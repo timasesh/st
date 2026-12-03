@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BarChart3, Copy, Inbox, ListChecks, Plus, Users, UserPlus } from 'lucide-react';
 import './crm.css';
 import { CrmProvider, useCrm, type Tab } from './store';
@@ -14,9 +14,11 @@ import { isOverdue, loadTasks, useTasks } from './tasksStore';
 function Shell() {
   const { ready, error, live, nav, go, unreadTotal, dupCount, reload, toast } = useCrm();
   const [adding, setAdding] = useState(false);
+  const tabsRef = useRef<HTMLDivElement>(null);
   const tasks = useTasks();
   const now = useAlmatyNow();
   const overdue = tasks.filter((t) => isOverdue(t, now) && t.date >= now.day).length;
+  useEffect(() => { tabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }, [nav.tab, ready]);
   useEffect(() => { void loadTasks().catch(() => {}); }, []);
   useEffect(() => { document.title = unreadTotal > 0 ? `(${unreadTotal}) Study Task` : 'Study Task'; return () => { document.title = 'Study Task'; }; }, [unreadTotal]);
   const tabs: { id: Tab; label: string; icon: typeof Inbox; badge?: number }[] = [
@@ -31,7 +33,7 @@ function Shell() {
   return (
     <div>
       <div className="crm-toolbar" style={{ justifyContent: 'space-between' }}>
-        <div className="crm-tabs" role="tablist" aria-label="Разделы CRM">
+        <div ref={tabsRef} className="crm-tabs" role="tablist" aria-label="Разделы CRM">
           {tabs.map(({ id, label, icon: Icon, badge }) => (
             <button key={id} type="button" role="tab" className="crm-tab" aria-selected={nav.tab === id} onClick={() => go({ tab: id })}>
               <Icon size={16} /> {label}{!!badge && <span className="crm-badge">{badge}</span>}
