@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import ProfitHistoryModal from './ProfitHistoryModal';
 import { AlertTriangle, BarChart3, CalendarDays, CircleDollarSign, Gauge, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
 
@@ -112,6 +112,12 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
   const [adjust, setAdjust] = useState<Record<string, number>>({});
   const [cancels, setCancels] = useState<Record<string, { date: string; time: string; reason: string }[]>>({});
   const [editHeld, setEditHeld] = useState<{ id: string; value: string; auto: number } | null>(null);
+  /* прогноз показываем, когда пришли все три ответа сервера; пока ждём, рисуем круговую шкалу (только при первой загрузке) */
+  const [steps, setSteps] = useState(0);
+  const [pct, setPct] = useState(0);
+  const [forecastReady, setForecastReady] = useState(false);
+  const firstLoad = useRef(true);
+  const markStep = () => { if (firstLoad.current) setSteps((n) => n + 1); };
 
   useEffect(() => { const timer = window.setInterval(() => setTick((value) => value + 1), 60000); return () => window.clearInterval(timer); }, []);
 
@@ -123,17 +129,19 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
       setPayments(Array.isArray(result) ? result : []);
       setError('');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось загрузить оплаты.'); }
-    finally { setLoading(false); }
+    finally { setLoading(false); markStep(); }
     try {
       const response = await fetch('/api/admin/payment-adjustments', { credentials: 'same-origin' });
       const result = await readJson(response);
       if (response.ok && result && typeof result === 'object') setAdjust(result as Record<string, number>);
     } catch { /* без корректировок расчёт идёт по расписанию */ }
+    markStep();
     try {
       const response = await fetch('/api/admin/payment-cancellations', { credentials: 'same-origin' });
       const result = await readJson(response);
       if (response.ok && result && typeof result === 'object') setCancels(result as Record<string, { date: string; time: string; reason: string }[]>);
     } catch { /* без учёта отмен расчёт идёт по расписанию */ }
+    markStep(); firstLoad.current = false;
   };
   const saveHeld = async (studentId: string, auto: number, wanted: string) => {
     const value = toNumber(wanted);
@@ -147,6 +155,13 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось сохранить число проведённых занятий.'); }
   };
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (forecastReady) return undefined;
+    const target = steps >= 3 ? 100 : [62, 78, 92][steps];
+    const timer = window.setInterval(() => setPct((p) => (steps >= 3 ? Math.min(100, p + Math.max(2, (100 - p) * 0.35)) : Math.min(target, p + Math.max(0.15, (target - p) * 0.06)))), 80);
+    return () => window.clearInterval(timer);
+  }, [steps, forecastReady]);
+  useEffect(() => { if (steps >= 3 && pct >= 100) { const t = window.setTimeout(() => setForecastReady(true), 350); return () => window.clearTimeout(t); } return undefined; }, [steps, pct]);
 
   const model = useMemo(() => {
     void tick;
@@ -302,6 +317,18 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <article className="admin-card rounded-2xl border-2 border-primary bg-gradient-to-br from-primary-light via-white to-white p-5 shadow-md ring-4 ring-primary/10 sm:col-span-2 xl:col-span-3">
           <div className="mb-3 flex items-center gap-2 text-sm font-extrabold uppercase tracking-wide text-primary"><Sparkles className="h-4 w-4" />Прогноз прибыли</div>
+          {!forecastReady ? (
+            <div className="flex min-h-40 flex-col items-center justify-center gap-3 py-4" role="status" aria-live="polite">
+              <div className="relative h-24 w-24">
+                <svg viewBox="0 0 80 80" className="h-24 w-24 -rotate-90">
+                  <circle cx="40" cy="40" r="34" fill="none" strokeWidth="8" className="stroke-primary/15" />
+                  <circle cx="40" cy="40" r="34" fill="none" strokeWidth="8" strokeLinecap="round" className="stroke-primary" strokeDasharray={2 * Math.PI * 34} strokeDashoffset={2 * Math.PI * 34 * (1 - pct / 100)} style={{ transition: 'stroke-dashoffset .12s linear' }} />
+                </svg>
+                <span className="absolute inset-0 grid place-items-center font-display text-xl font-extrabold text-primary">{Math.floor(pct)}%</span>
+              </div>
+              <p className="text-sm font-semibold text-muted">Считаем прогноз по оплатам и расписанию…</p>
+            </div>
+          ) : <>
           <div className="grid gap-5 sm:grid-cols-2">
             <div>
               <p className="text-sm font-bold text-muted">До конца недели ({model.weekRange})</p>
@@ -321,6 +348,7 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
             ) : <p className="mt-2 text-muted">До конца месяца оплаты по закончившимся занятиям не ожидаются.</p>}
           </details>
           <p className="mt-3 text-xs text-muted">Приблизительный расчёт: оплата ожидается в день первого неоплаченного занятия (то есть сразу после последнего оплаченного), на столько же занятий и по той же цене, что в последней оплате. Если занятия уже закончились, оплата считается ожидаемой сегодня. Новые ученики, оплаты без расписания и пробные уроки не учитываются.</p>
+          </>}
         </article>
         {metric(<TrendingUp className="h-4 w-4 text-primary" />, 'Прибыль за неделю', money(model.week.amount), `${model.week.count} ${plural(model.week.count, 'оплата', 'оплаты', 'оплат')} · ${model.week.lessons} зан. · ${model.weekRange}`)}
         {metric(<Wallet className="h-4 w-4 text-primary" />, 'Прибыль за месяц', money(model.month.amount), `${model.month.count} ${plural(model.month.count, 'оплата', 'оплаты', 'оплат')} · ${model.month.lessons} зан. · ${model.monthLabel}`)}
