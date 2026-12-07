@@ -1229,6 +1229,7 @@ app.put('/api/admin/schedule', requireAdmin, async (req, res) => {
   const cleaned = [];
   const occupied = new Set();
   const trialLessons = await readTrialLessons();
+  const prevLessons = new Map(((await readWeeklyScheduleData()).lessons || []).map((l) => [l.id, l]));
   for (const lesson of lessons) {
     if (!lesson || typeof lesson.id !== 'string' || typeof lesson.teacherId !== 'string'
       || !Number.isInteger(lesson.day) || lesson.day < 0 || lesson.day > 6
@@ -1253,7 +1254,11 @@ app.put('/api/admin/schedule', requireAdmin, async (req, res) => {
     }
     if (occupied.has(normalizedSlotKey)) return res.status(409).json({ error: 'У преподавателя уже есть урок в этом часовом слоте.' });
     occupied.add(normalizedSlotKey);
-    cleaned.push({ id: lesson.id, ...(student ? { studentId: student.id } : {}), ...(isBlock ? { kind: 'block' } : {}), teacherId, day: lesson.day, hour: lesson.hour, title: lesson.title.trim() });
+    /* since: с какого момента занятие идёт по расписанию (новое или перенесённое начинается «с сейчас»; старые без метки остаются как были) */
+    const before = prevLessons.get(lesson.id);
+    const moved = before && (before.day !== lesson.day || before.hour !== lesson.hour || before.teacherId !== teacherId || before.studentId !== (student?.id));
+    const since = !before || moved ? new Date().toISOString() : before.since;
+    cleaned.push({ id: lesson.id, ...(student ? { studentId: student.id } : {}), ...(isBlock ? { kind: 'block' } : {}), teacherId, day: lesson.day, hour: lesson.hour, title: lesson.title.trim(), ...(since ? { since } : {}) });
   }
   const targets = {};
   for (const [studentId, count] of Object.entries(incomingTargets)) {
@@ -2993,10 +2998,14 @@ async function collectReportSlots(teacherId, nowMs = Date.now()) {
     if (lesson.teacherId !== teacherId || !lesson.studentId || lesson.kind === 'block') continue;
     const student = accounts.find((a) => a.id === lesson.studentId && a.role === 'student' && a.status !== 'withdrawn');
     if (!student) continue;
+    /* занятие повторяется каждую неделю, но отчёт нужен только по тем датам, что были после появления занятия в расписании и после регистрации ученика */
+    const startedAt = Math.max(Date.parse(lesson.since || '') || 0, Date.parse(student.createdAt || '') || 0);
     for (let back = 0; back <= REPORT_LOOKBACK_DAYS; back += 1) {
       const date = astanaDateKeyOf(new Date(nowMs - back * 86400000));
       if (weekdayOfDateKey(date) !== lesson.day) continue;
-      candidates.push({ subjectId: student.id, studentName: personName(student), studentClass: student.studentClass || '', lessonId: lesson.id, date, hour: lesson.hour, start: lessonStartAt(date, lesson.hour), trial: false });
+      const start = lessonStartAt(date, lesson.hour);
+      if (startedAt && start.getTime() < startedAt) continue;
+      candidates.push({ subjectId: student.id, studentName: personName(student), studentClass: student.studentClass || '', lessonId: lesson.id, date, hour: lesson.hour, start, trial: false });
     }
   }
   for (const trial of await readTrialLessons()) {
