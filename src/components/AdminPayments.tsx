@@ -199,14 +199,15 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
     const week = sum(weekStart, weekEnd); const month = sum(monthStart, monthEnd);
     const all = { amount: payments.reduce((s, p) => s + p.amount, 0), lessons: payments.reduce((s, p) => s + p.lessons, 0) };
 
-    /* Прогноз: у кого оплаченные занятия закончатся (или уже закончились) до конца недели / месяца, тот, скорее всего, оплатит ещё раз
+    /* Прогноз: у кого оплаченные занятия закончатся до конца недели / месяца, тот, скорее всего, оплатит в день первого неоплаченного занятия
        на тех же условиях, что и в последней оплате. Если пакет короткий, продление может случиться несколько раз за период. */
     const weekEndKey = formatDay(weekEnd); const monthEndKey = formatDay(monthEnd);
     const expected: { id: string; name: string; date: string; amount: number }[] = [];
     for (const row of rows) {
       if (!row.last || !row.perWeek || row.last.lessons <= 0 || row.last.amount <= 0) continue;
       for (let step = 0; step < 12; step += 1) {
-        const date = exhaustDate(row.slots, row.remaining + step * row.last.lessons, now.today, now.hour);
+        /* оплата приходит в день первого неоплаченного занятия, а не за последним оплаченным: берём (остаток + 1)-е занятие */
+        const date = exhaustDate(row.slots, row.remaining + 1 + step * row.last.lessons, now.today, now.hour);
         if (!date || date > monthEndKey) break;
         expected.push({ id: `${row.student.id}-${step}`, name: `${row.student.firstName} ${row.student.lastName}`.trim(), date, amount: row.last.amount });
       }
@@ -319,7 +320,7 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
               <ul className="mt-2 grid gap-1 sm:grid-cols-2">{model.forecast.items.map((item) => <li key={item.id} className="flex justify-between gap-3 rounded-lg bg-white/70 px-3 py-1.5"><span>{item.name}<span className="ml-2 text-xs text-muted">{item.date <= model.now.today ? 'уже пора' : shortDate(item.date).slice(0, 5)}</span></span><strong>{money(item.amount)}</strong></li>)}</ul>
             ) : <p className="mt-2 text-muted">До конца месяца оплаты по закончившимся занятиям не ожидаются.</p>}
           </details>
-          <p className="mt-3 text-xs text-muted">Приблизительный расчёт: считаем, что ученик, у которого занятия закончатся (или уже закончились), оплатит ещё раз столько же занятий по той же цене, что в последней оплате. Новые ученики, оплаты без расписания и пробные уроки не учитываются.</p>
+          <p className="mt-3 text-xs text-muted">Приблизительный расчёт: оплата ожидается в день первого неоплаченного занятия (то есть сразу после последнего оплаченного), на столько же занятий и по той же цене, что в последней оплате. Если занятия уже закончились, оплата считается ожидаемой сегодня. Новые ученики, оплаты без расписания и пробные уроки не учитываются.</p>
         </article>
         {metric(<TrendingUp className="h-4 w-4 text-primary" />, 'Прибыль за неделю', money(model.week.amount), `${model.week.count} ${plural(model.week.count, 'оплата', 'оплаты', 'оплат')} · ${model.week.lessons} зан. · ${model.weekRange}`)}
         {metric(<Wallet className="h-4 w-4 text-primary" />, 'Прибыль за месяц', money(model.month.amount), `${model.month.count} ${plural(model.month.count, 'оплата', 'оплаты', 'оплат')} · ${model.month.lessons} зан. · ${model.monthLabel}`)}
