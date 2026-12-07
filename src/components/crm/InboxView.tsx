@@ -128,6 +128,8 @@ export function InboxView() {
   const boxRef = useRef<HTMLDivElement>(null);
   const [boxH, setBoxH] = useState<number | undefined>(undefined);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [staged, setStaged] = useState<File | null>(null);
   const stickRef = useRef(true);
   const selectedId = nav.convId && convMap[nav.convId]?.channel === channel ? nav.convId : undefined;
   const selected = selectedId ? convMap[selectedId] : undefined;
@@ -205,9 +207,31 @@ export function InboxView() {
       requestAnimationFrame(() => { if (el) el.scrollTop = el.scrollHeight - before; });
     } catch (reason) { toast(reason instanceof Error ? reason.message : 'Не удалось загрузить', 'bad'); }
   };
+  const pickFile = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 9 * 1024 * 1024) { toast('Файл больше 9 МБ', 'bad'); return; }
+    setStaged(file); inputRef.current?.focus();
+  };
+  const sendFile = async (file: File, caption: string) => {
+    if (!selectedId) return;
+    const data: string = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || ''); r.onerror = () => reject(new Error('Не удалось прочитать файл')); r.readAsDataURL(file); });
+    const tempId = `tmp-${Date.now()}`;
+    const temp: Message = { id: tempId, seq: Number.MAX_SAFE_INTEGER, dir: 'out', text: caption, attachments: [{ type: 'document', label: file.name }], at: new Date().toISOString(), auto: false, author: '' };
+    stickRef.current = true;
+    setMessages((prev) => [...prev, temp]); setText(''); setStaged(null);
+    try {
+      const message = await crmApi<Message>(`/conversations/${selectedId}/attachment`, { body: { name: file.name, mime: file.type, data, caption } });
+      setMessages((prev) => { const rest = prev.filter((m) => m.id !== tempId); return rest.some((m) => m.id === message.id) ? rest : [...rest, message]; });
+    } catch (reason) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId)); setText(caption); setStaged(file);
+      toast(reason instanceof Error ? reason.message : 'Не удалось отправить файл', 'bad');
+    }
+  };
   const send = async () => {
     const body = text.trim();
+    if (staged) { if (body.includes('___')) { toast('Заполните пропуск «_____» в тексте', 'bad'); return; } void sendFile(staged, body); return; }
     if (!body || !selectedId) return;
+    if (body.includes('___')) { toast('Заполните пропуск «_____» в тексте', 'bad'); return; }
     /* сообщение появляется в чате мгновенно; когда Meta подтвердит — подменяем его настоящим */
     const tempId = `tmp-${Date.now()}`;
     const temp: Message = { id: tempId, seq: Number.MAX_SAFE_INTEGER, dir: 'out', text: body, attachments: [], at: new Date().toISOString(), auto: false, author: '' };
@@ -324,15 +348,20 @@ export function InboxView() {
                     );
                   })}
                 </div>
+                {staged && <div className="crm-staged"><Paperclip size={14} /> {staged.name} <span className="crm-muted">· {(staged.size / 1024).toFixed(0)} КБ</span><button type="button" aria-label="Убрать файл" onClick={() => setStaged(null)}>×</button></div>}
                 <div className="crm-composer">
                   <div style={{ position: 'relative' }}>
                     <button type="button" className="crm-quick" title="Быстрые ответы" aria-label="Быстрые ответы" onClick={() => { setShowTemplates((v) => !v); setShowEmoji(false); }}><Zap size={18} /></button>
                     {showTemplates && (
                       <div className="crm-card crm-templates">
-                        {TEMPLATES.map((t) => <button key={t.title} type="button" className="crm-item" onClick={() => { setText(t.text); setShowTemplates(false); inputRef.current?.focus(); }}><span><strong>{t.title}</strong><span className="crm-muted" style={{ display: 'block', fontSize: 12 }}>{t.text.slice(0, 70)}…</span></span></button>)}
+                        {TEMPLATES.map((t) => <button key={t.title} type="button" className="crm-item" onClick={() => { setText(t.text); setShowTemplates(false); if (t.attach && channel === 'whatsapp') fileRef.current?.click(); else inputRef.current?.focus(); }}><span><strong>{t.title}</strong><span className="crm-muted" style={{ display: 'block', fontSize: 12 }}>{t.text.slice(0, 70)}…</span></span></button>)}
                       </div>
                     )}
                   </div>
+                  {channel === 'whatsapp' && <>
+                    <input ref={fileRef} type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.pptx,application/pdf,image/jpeg,image/png" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
+                    <button type="button" className="crm-quick" title="Прикрепить файл (PDF, фото, Word, Excel)" aria-label="Прикрепить файл" onClick={() => fileRef.current?.click()}><Paperclip size={18} /></button>
+                  </>}
                   <div style={{ position: 'relative' }}>
                     <button type="button" className="crm-quick" title="Смайлики" aria-label="Смайлики" onClick={() => { setShowEmoji((v) => !v); setShowTemplates(false); }}><Smile size={19} /></button>
                     {showEmoji && <EmojiPicker onClose={() => setShowEmoji(false)} onPick={(emoji) => {
@@ -345,7 +374,7 @@ export function InboxView() {
                     <textarea ref={inputRef} rows={1} placeholder={connected ? 'Сообщение…' : 'Канал не подключён — отправка недоступна'} value={text} disabled={!connected}
                       onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
                   </div>
-                  <button type="button" className="crm-send" aria-label="Отправить" title="Отправить (Enter)" disabled={!text.trim() || !connected} onClick={() => void send()}><Send size={18} /></button>
+                  <button type="button" className="crm-send" aria-label="Отправить" title="Отправить (Enter)" disabled={(!text.trim() && !staged) || !connected} onClick={() => void send()}><Send size={18} /></button>
                 </div>
               </>
             ) : (

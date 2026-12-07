@@ -101,6 +101,23 @@ export function createChannels({ env = process.env, telegram, fetchImpl = (...ar
     throw new HttpError(400, 'Неизвестный канал.');
   }
 
+  /* Файл клиенту в WhatsApp: сначала загружаем в Meta, потом отправляем документом/картинкой с подписью. */
+  async function sendFile(conv, { buffer, mime, filename, caption }) {
+    if (conv.channel !== 'whatsapp') throw new HttpError(400, 'Файлы пока отправляются только в WhatsApp.');
+    if (!status().whatsapp) throw new HttpError(400, 'WhatsApp не подключён.');
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', mime);
+    form.append('file', new Blob([buffer], { type: mime }), filename);
+    const up = await fetchImpl(`https://graph.facebook.com/${version}/${wa.phoneId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${wa.token}` }, body: form });
+    const upData = await up.json().catch(() => ({}));
+    if (!up.ok || !upData.id) throw new HttpError(502, `Meta: ${upData?.error?.message || up.status}`);
+    const image = /^image\/(jpeg|png)$/.test(mime);
+    const payload = image ? { type: 'image', image: { id: upData.id, ...(caption ? { caption } : {}) } } : { type: 'document', document: { id: upData.id, filename, ...(caption ? { caption } : {}) } };
+    const data = await graph(`https://graph.facebook.com/${version}/${wa.phoneId}/messages`, wa.token, { messaging_product: 'whatsapp', to: conv.externalId, ...payload });
+    return { externalId: data?.messages?.[0]?.id || '', mediaId: upData.id };
+  }
+
   /* Какие переменные заданы — для диагностики (значения не раскрываются). */
   const diagnose = () => ({
     WHATSAPP_TOKEN: Boolean(wa.token), WHATSAPP_PHONE_NUMBER_ID: wa.phoneId || false, WHATSAPP_VERIFY_TOKEN: Boolean(wa.verify), META_APP_SECRET: Boolean(appSecret),
@@ -177,5 +194,5 @@ export function createChannels({ env = process.env, telegram, fetchImpl = (...ar
     return data?.profile_pic || '';
   }
 
-  return { waMedia, igProfilePic, igInfo, igSubscribe, igDiagnose, warm, wabaInfo, subscribeWaba, diagnose, hasAppSecret, checkMeta, status, verifySignature, verifyChallenge, parseWhatsApp, parseInstagram, send, waVerify: wa.verify, igVerify: ig.verify };
+  return { waMedia, igProfilePic, igInfo, igSubscribe, igDiagnose, warm, wabaInfo, subscribeWaba, diagnose, hasAppSecret, checkMeta, status, verifySignature, verifyChallenge, parseWhatsApp, parseInstagram, send, sendFile, waVerify: wa.verify, igVerify: ig.verify };
 }

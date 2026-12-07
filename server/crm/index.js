@@ -187,7 +187,12 @@ export function createCrm(deps) {
 
   /* ───── автоответ в WhatsApp на типовое первое сообщение («Можно узнать об этом подробнее?») ───── */
   const AUTO_TRIGGERS = ['привет можно узнать об этом подробнее', 'hello can i get more info on this'];
-  const AUTO_TEXTS = ['Добрый день, на связи образовательный центр Study Task 💙', 'Расскажите, пожалуйста: в каком классе ребёнок и что сейчас беспокоит в математике? (оценки, конкретная тема, подготовка к экзамену)'];
+  /* несколько живых вариантов: первое — короткое приветствие, второе — один простой вопрос (без «анкеты») */
+  const AUTO_VARIANTS = [
+    ['Здравствуйте! 😊 На связи Study Task 💙', 'Подскажите, пожалуйста, в каком классе учится ваш ребёнок? И что сейчас хочется подтянуть: оценки, конкретную тему или подготовку к экзамену?'],
+    ['Добрый день! Рады, что вы написали 💙 Это Study Task', 'Расскажите, пожалуйста, в каком классе ребёнок и с чем сейчас нужна помощь по математике? Подскажем, с чего лучше начать 😊'],
+    ['Здравствуйте 😊 Study Task на связи 💙', 'Напишите, пожалуйста, в каком классе учится ребёнок и что в математике даётся сложнее всего. Мы подскажем, как лучше начать'],
+  ];
   const autoSent = new Map(); /* externalId -> время последнего автоответа, чтобы не слать повторно */
   const normalizeTrigger = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
   async function maybeAutoReply(conv, text) {
@@ -198,6 +203,7 @@ export function createCrm(deps) {
       if (Date.now() - last < 12 * 3600 * 1000) return;
       autoSent.set(conv.externalId, Date.now());
       /* два сообщения подряд: первое через 2–3 с, второе ещё через 3–4 с (итого меньше 10 с) */
+      const AUTO_TEXTS = AUTO_VARIANTS[Math.floor(Math.random() * AUTO_VARIANTS.length)];
       for (let i = 0; i < AUTO_TEXTS.length; i += 1) {
         await new Promise((r) => setTimeout(r, i === 0 ? 2000 + Math.random() * 1000 : 3000 + Math.random() * 1000));
         const sent = await channels.send(conv, AUTO_TEXTS[i]);
@@ -226,6 +232,28 @@ export function createCrm(deps) {
         await core.applyStatus(lead, 'contacted', { text: `Ответили в ${CHANNEL_NAME[conv.channel]}` });
         await core.put('lead', lead);
       }
+    }).catch((error) => console.warn('CRM: статус заявки:', error.message));
+    return result?.message;
+  }
+
+  /* файл клиенту (WhatsApp): подпись — необязательный текст, статус заявки обновляется как при обычном ответе */
+  const FILE_TYPES = new Map([['application/pdf', 'pdf'], ['image/jpeg', 'jpg'], ['image/png', 'png'], ['application/msword', 'doc'], ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'], ['application/vnd.ms-excel', 'xls'], ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'], ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'pptx']]);
+  async function sendAttachment(convId, body, actor) {
+    const conv = core.maps.conv.get(convId);
+    if (!conv) throw err(404, 'Диалог не найден.');
+    const mime = String(body?.mime || '');
+    if (!FILE_TYPES.has(mime)) throw err(400, 'Формат файла не поддерживается. Подойдут PDF, JPG, PNG, Word, Excel, PowerPoint.');
+    const filename = clip(String(body?.name || `file.${FILE_TYPES.get(mime)}`).replace(/[\\/:*?"<>|]+/g, '_'), 120) || `file.${FILE_TYPES.get(mime)}`;
+    const caption = String(body?.caption ?? '').trim();
+    if (caption.length > 1000) throw err(400, 'Подпись к файлу длиннее 1000 символов.');
+    const buffer = Buffer.from(String(body?.data || ''), 'base64');
+    if (!buffer.length) throw err(400, 'Файл пустой.');
+    if (buffer.length > 9 * 1024 * 1024) throw err(400, 'Файл больше 9 МБ.');
+    const sent = await channels.sendFile(conv, { buffer, mime, filename, caption });
+    const result = await core.exclusive(() => core.ingest({ channel: conv.channel, externalId: conv.externalId, dir: 'out', author: actor, message: { text: caption, externalId: sent.externalId, attachments: [{ type: 'document', label: filename, mediaId: sent.mediaId }] }, fast: true }));
+    void core.exclusive(async () => {
+      const lead = [...core.maps.lead.values()].find((l) => l.contactId === conv.contactId && !l.archived && l.status === 'new');
+      if (lead) { await core.applyStatus(lead, 'contacted', { text: `Ответили в ${CHANNEL_NAME[conv.channel]}` }); await core.put('lead', lead); }
     }).catch((error) => console.warn('CRM: статус заявки:', error.message));
     return result?.message;
   }
@@ -564,6 +592,7 @@ export function createCrm(deps) {
       res.json(await core.getMessages(req.params.id, { before, limit: Math.min(Number(req.query.limit) || 80, 200) }));
     }));
     r.post('/conversations/:id/messages', wrap(async (req, res) => res.status(201).json(await sendMessage(req.params.id, req.body?.text, actorOf(req)))));
+    r.post('/conversations/:id/attachment', wrap(async (req, res) => res.status(201).json(await sendAttachment(req.params.id, req.body || {}, actorOf(req)))));
     r.post('/conversations/read-all', wrap(async (req, res) => res.json(await core.exclusive(async () => {
       const channel = String(req.body?.channel || '');
       const changed = [];
