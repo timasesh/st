@@ -202,6 +202,21 @@ export function LeadsView() {
   const boardRef = useRef<HTMLDivElement>(null);
   const dropRef = useRef<(id: string, status: StatusId) => void>(() => {});
   dropRef.current = (id, status) => { if (status === 'lost') setLostFor(id); else void moveTo(id, status); };
+  /* мышь: пока тащим карточку, у левого/правого края доска сама листается к соседним этапам воронки (чем ближе к краю, тем быстрее) */
+  useEffect(() => {
+    if (!dragId) return undefined;
+    let x: number | null = null; let y: number | null = null;
+    const track = (ev: globalThis.DragEvent) => { x = ev.clientX; y = ev.clientY; };
+    document.addEventListener('dragover', track);
+    const timer = window.setInterval(() => {
+      const board = boardRef.current; if (!board || x === null || y === null) return;
+      const r = board.getBoundingClientRect(); const zone = 110;
+      if (x < r.left + zone) board.scrollLeft -= Math.ceil(((r.left + zone - Math.max(x, r.left)) / zone) * 26);
+      else if (x > r.right - zone) board.scrollLeft += Math.ceil(((Math.min(x, r.right) - (r.right - zone)) / zone) * 26);
+      if (y < 80) window.scrollBy(0, -14); else if (y > window.innerHeight - 80) window.scrollBy(0, 14);
+    }, 16);
+    return () => { document.removeEventListener('dragover', track); window.clearInterval(timer); };
+  }, [dragId]);
   const startTouch = (e: RTouchEvent, lead: Lead) => {
     if (selecting || e.touches.length !== 1) return;
     const card = e.currentTarget as HTMLElement;

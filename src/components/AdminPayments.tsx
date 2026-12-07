@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
 import ProfitHistoryModal from './ProfitHistoryModal';
-import { AlertTriangle, BarChart3, CalendarDays, CircleDollarSign, Gauge, Pencil, Plus, RotateCcw, Search, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, CalendarDays, CircleDollarSign, Gauge, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
 
 export type PayStudent = { id: string; firstName: string; lastName: string; studentClass?: string; status?: 'active' | 'withdrawn'; teacher?: { firstName: string; lastName: string } | null };
 export type PayLesson = { id: string; kind?: 'block'; studentId?: string; teacherId: string; day: number; hour: number };
@@ -185,7 +185,7 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
       else if (remaining <= 0) level = 'over';
       else if (!perWeek) level = 'noschedule';
       else if (remaining <= SOON_LESSONS || (daysLeft !== null && daysLeft <= SOON_DAYS)) level = 'soon';
-      return { student, perWeek, paid, held, auto, cancelled, delta, remaining, ends, level, last: list.length ? list[list.length - 1] : null };
+      return { student, slots, perWeek, paid, held, auto, cancelled, delta, remaining, ends, level, last: list.length ? list[list.length - 1] : null };
     });
     const rank: Record<Level, number> = { over: 0, soon: 1, none: 2, noschedule: 3, ok: 4 };
     rows.sort((a, b) => rank[a.level] - rank[b.level] || a.remaining - b.remaining || `${a.student.firstName} ${a.student.lastName}`.localeCompare(`${b.student.firstName} ${b.student.lastName}`, 'ru'));
@@ -199,13 +199,32 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
     const week = sum(weekStart, weekEnd); const month = sum(monthStart, monthEnd);
     const all = { amount: payments.reduce((s, p) => s + p.amount, 0), lessons: payments.reduce((s, p) => s + p.lessons, 0) };
 
+    /* Прогноз: у кого оплаченные занятия закончатся (или уже закончились) до конца недели / месяца, тот, скорее всего, оплатит ещё раз
+       на тех же условиях, что и в последней оплате. Если пакет короткий, продление может случиться несколько раз за период. */
+    const weekEndKey = formatDay(weekEnd); const monthEndKey = formatDay(monthEnd);
+    const expected: { id: string; name: string; date: string; amount: number }[] = [];
+    for (const row of rows) {
+      if (!row.last || !row.perWeek || row.last.lessons <= 0 || row.last.amount <= 0) continue;
+      for (let step = 0; step < 12; step += 1) {
+        const date = exhaustDate(row.slots, row.remaining + step * row.last.lessons, now.today, now.hour);
+        if (!date || date > monthEndKey) break;
+        expected.push({ id: `${row.student.id}-${step}`, name: `${row.student.firstName} ${row.student.lastName}`.trim(), date, amount: row.last.amount });
+      }
+    }
+    expected.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, 'ru'));
+    const expWeek = expected.filter((item) => item.date <= weekEndKey);
+    const forecast = {
+      weekExpected: expWeek.reduce((sum, item) => sum + item.amount, 0), weekCount: expWeek.length,
+      monthExpected: expected.reduce((sum, item) => sum + item.amount, 0), monthCount: expected.length, items: expected,
+    };
+
     const allSlots = slotsOf(regular);
     const weekLessons = regular.length;
     let monthLessons = 0; let monthHeld = 0;
     for (let ms = monthStart; ms <= monthEnd; ms += DAY_MS) for (const hour of allSlots[weekdayOf(ms)]) { monthLessons += 1; if (ms < todayMs || (ms === todayMs && hour + 1 <= now.hour)) monthHeld += 1; }
     const weekCap = teachersCount * SLOTS_PER_DAY * 7; const monthCap = teachersCount * SLOTS_PER_DAY * daysInMonth;
     return {
-      now, rows, used, week, month, all, weekLessons, monthLessons, monthHeld,
+      now, rows, used, week, month, all, forecast, weekLessons, monthLessons, monthHeld,
       weekPct: weekCap ? (weekLessons / weekCap) * 100 : null, monthPct: monthCap ? (monthLessons / monthCap) * 100 : null,
       weekRange: `${shortDate(formatDay(weekStart)).slice(0, 5)}–${shortDate(formatDay(weekEnd)).slice(0, 5)}`,
       monthLabel: `${MONTHS[monthDate.getUTCMonth()]} ${monthDate.getUTCFullYear()}`,
@@ -280,6 +299,28 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
   return (
     <section className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <article className="admin-card rounded-2xl border-2 border-primary bg-gradient-to-br from-primary-light via-white to-white p-5 shadow-md ring-4 ring-primary/10 sm:col-span-2 xl:col-span-3">
+          <div className="mb-3 flex items-center gap-2 text-sm font-extrabold uppercase tracking-wide text-primary"><Sparkles className="h-4 w-4" />Прогноз прибыли</div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div>
+              <p className="text-sm font-bold text-muted">До конца недели ({model.weekRange})</p>
+              <p className="font-display text-3xl font-extrabold text-primary">≈ {money(model.week.amount + model.forecast.weekExpected)}</p>
+              <p className="mt-1 text-xs text-muted">получено {money(model.week.amount)} + ожидается {money(model.forecast.weekExpected)} ({model.forecast.weekCount} {plural(model.forecast.weekCount, 'оплата', 'оплаты', 'оплат')})</p>
+            </div>
+            <div>
+              <p className="text-sm font-bold text-muted">До конца месяца ({model.monthLabel})</p>
+              <p className="font-display text-3xl font-extrabold text-primary">≈ {money(model.month.amount + model.forecast.monthExpected)}</p>
+              <p className="mt-1 text-xs text-muted">получено {money(model.month.amount)} + ожидается {money(model.forecast.monthExpected)} ({model.forecast.monthCount} {plural(model.forecast.monthCount, 'оплата', 'оплаты', 'оплат')})</p>
+            </div>
+          </div>
+          <details className="mt-3 text-sm">
+            <summary className="cursor-pointer font-bold text-primary">Кто и когда должен оплатить</summary>
+            {model.forecast.items.length ? (
+              <ul className="mt-2 grid gap-1 sm:grid-cols-2">{model.forecast.items.map((item) => <li key={item.id} className="flex justify-between gap-3 rounded-lg bg-white/70 px-3 py-1.5"><span>{item.name}<span className="ml-2 text-xs text-muted">{item.date <= model.now.today ? 'уже пора' : shortDate(item.date).slice(0, 5)}</span></span><strong>{money(item.amount)}</strong></li>)}</ul>
+            ) : <p className="mt-2 text-muted">До конца месяца оплаты по закончившимся занятиям не ожидаются.</p>}
+          </details>
+          <p className="mt-3 text-xs text-muted">Приблизительный расчёт: считаем, что ученик, у которого занятия закончатся (или уже закончились), оплатит ещё раз столько же занятий по той же цене, что в последней оплате. Новые ученики, оплаты без расписания и пробные уроки не учитываются.</p>
+        </article>
         {metric(<TrendingUp className="h-4 w-4 text-primary" />, 'Прибыль за неделю', money(model.week.amount), `${model.week.count} ${plural(model.week.count, 'оплата', 'оплаты', 'оплат')} · ${model.week.lessons} зан. · ${model.weekRange}`)}
         {metric(<Wallet className="h-4 w-4 text-primary" />, 'Прибыль за месяц', money(model.month.amount), `${model.month.count} ${plural(model.month.count, 'оплата', 'оплаты', 'оплат')} · ${model.month.lessons} зан. · ${model.monthLabel}`)}
         {metric(<CircleDollarSign className="h-4 w-4 text-primary" />, 'Средняя стоимость занятия', avg(model.month.amount, model.month.lessons), `за неделю: ${avg(model.week.amount, model.week.lessons)} · за всё время: ${avg(model.all.amount, model.all.lessons)}`)}
