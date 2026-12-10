@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight, Check, ChevronDown, CircleCheck, ClipboardCheck, Eraser, Gamepad2, LogIn, Menu, MessageCircle,
   MonitorPlay, MousePointer2, PenLine, Puzzle, Square, Triangle, Circle, Type, TrendingUp, User, X, EyeOff, BookX,
@@ -100,18 +100,44 @@ function Header() {
 }
 
 /* Анимация урока (сделана в OpenMontage / Remotion): доска, решение, карточка результата. Исходник: OpenMontage/projects/studytask-landing/src/HeroBoard.tsx */
+/* Видео по краям уходит в чёрный (последняя секунда и первые полсекунды цикла). Чтобы не было «затемнения», картинка перед
+   этим плавно становится прозрачной, и сквозь неё виден фон сайта; рамки и тени нет, поэтому после исчезновения ничего не остаётся. */
+function HeroVideo() {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return undefined;
+    let raf = 0;
+    const clamp = (n: number) => Math.min(1, Math.max(0, n));
+    const tick = () => {
+      const d = v.duration && Number.isFinite(v.duration) ? v.duration : 39;
+      const t = v.currentTime;
+      const fadeIn = clamp((t - 0.45) / 0.55); /* начало цикла: тёмные кадры скрыты, затем проявляется */
+      const fadeOut = clamp((d - 1.5 - t) / 0.9); /* конец: гаснет до того, как кадры начнут темнеть (последние ~1.5 с) */
+      v.style.opacity = String(Math.min(fadeIn, fadeOut));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <video
+      ref={ref}
+      className="aspect-square w-full rounded-[32px] bg-transparent object-cover"
+      src="/static/video/hero-board.mp4"
+      poster="/static/video/hero-board.jpg"
+      autoPlay muted loop playsInline preload="auto"
+      aria-label="Анимация: ученик и преподаватель решают задачу на интерактивной доске, затем появляется результат проверки"
+    />
+  );
+}
+
 function HeroVisual() {
   return (
     <div className="relative isolate mx-auto w-full max-w-[520px]">
       <Letter ch="S" size={110} phase={4.2} spin={[-0.3, 0.4, 0.2]} className="-right-12 -top-14 z-10" />
       <Letter ch="T" size={96} phase={1.3} spin={[0.35, 0.28, -0.15]} className="-bottom-14 -left-16 -z-10 hidden sm:block" />
-      <video
-        className="aspect-square w-full rounded-[32px] border-2 border-border bg-primary-light object-cover shadow-[0_8px_0_#93C5FD]"
-        src="/static/video/hero-board.mp4"
-        poster="/static/video/hero-board.jpg"
-        autoPlay muted loop playsInline preload="auto"
-        aria-label="Анимация: ученик и преподаватель решают задачу на интерактивной доске, затем появляется результат проверки"
-      />
+      <HeroVideo />
     </div>
   );
 }

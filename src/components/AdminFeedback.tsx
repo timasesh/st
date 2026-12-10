@@ -295,28 +295,28 @@ const FB_CSS = `
 .fb-note{margin:10px auto 0;max-width:794px;padding:10px 14px;border-radius:12px;font-weight:700;font-size:13px}.fb-note.bad{background:#ffe4e6;color:#be123c}.fb-note.ok{background:#d1fae5;color:#047857}
 .fb-hint{margin:10px auto 0;max-width:794px;padding:0 14px;font-size:12.5px;color:#64748B}
 .fb-stage{display:flex;justify-content:center;padding:14px 12px 40px}
-.fb-sheet{position:relative;width:794px;min-height:1123px;box-sizing:border-box;padding:40px 46px 96px;overflow:hidden;background:radial-gradient(560px 460px at 98% 0,#DBEAFE 0,rgba(219,234,254,0) 70%),radial-gradient(520px 520px at 0 78%,#EFF6FF 0,rgba(239,246,255,0) 70%),#F3F7FF;box-shadow:0 18px 50px rgba(30,64,175,.22)}
+.fb-sheet{position:relative;width:794px;min-height:1123px;box-sizing:border-box;padding:34px 46px 92px;overflow:hidden;background:radial-gradient(560px 460px at 98% 0,#DBEAFE 0,rgba(219,234,254,0) 70%),radial-gradient(520px 520px at 0 78%,#EFF6FF 0,rgba(239,246,255,0) 70%),#F3F7FF;box-shadow:0 18px 50px rgba(30,64,175,.22)}
 .fb-letters{position:absolute;inset:0;pointer-events:none;z-index:0}
 .fb-letters img{position:absolute;display:block;filter:drop-shadow(0 10px 14px rgba(30,64,175,.18))}
 .fb-head,.fb-card,.fb-foot{position:relative;z-index:1}
-.fb-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:26px}
+.fb-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
 .fb-pill{background:#fff;border:1.5px solid #BFDBFE;color:#1D4ED8;border-radius:999px;padding:7px 15px;font:800 12px/1 "Manrope",sans-serif;box-shadow:0 3px 0 #BFDBFE}
 .fb-brand{display:flex;align-items:center;gap:11px}.fb-brand div{text-align:right}
 .fb-brand b{display:block;font:800 20px/1.1 "Manrope",sans-serif;color:#172554}.fb-brand span{font-size:12px;color:#64748B;font-weight:500}
 .fb-brand img{height:52px;width:auto;display:block}
-.fb-card{background:#fff;border:2px solid #BFDBFE;border-radius:28px;box-shadow:0 6px 0 #93C5FD;padding:28px 28px 24px}
-.fb-title{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:18px}
+.fb-card{background:#fff;border:2px solid #BFDBFE;border-radius:28px;box-shadow:0 6px 0 #93C5FD;padding:22px 26px 18px}
+.fb-title{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
 .fb-title h2{margin:0;font:800 36px/1.05 "Manrope",sans-serif;color:#172554;letter-spacing:-.8px}
 .fb-title p{margin:6px 0 0;font-size:13px;color:#64748B;font-weight:500}
 .fb-date{background:#EFF6FF;border-radius:12px;padding:7px 13px;color:#1D4ED8;font:800 13px/1.2 "Manrope",sans-serif;text-align:center;min-width:96px}
 .fb-meta{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px}
-.fb-meta>div{display:flex;gap:10px;align-items:center;background:#EFF6FF;border-radius:16px;padding:11px 12px}
+.fb-meta>div{display:flex;gap:10px;align-items:center;background:#EFF6FF;border-radius:16px;padding:9px 12px}
 .fb-meta i,.fb-stats i{flex:none;width:34px;height:34px;border-radius:11px;background:#fff;color:#2563EB;display:grid;place-items:center;box-shadow:0 2px 0 #BFDBFE}
 .fb-meta>div>div{min-width:0;flex:1}
 .fb-meta span,.fb-comment>span{display:block;font:700 10px/1 "Manrope",sans-serif;text-transform:uppercase;letter-spacing:.7px;color:#64748B;margin-bottom:5px}
 .fb-meta .fb-cell{font-weight:700;font-size:14px;color:#172554}
-.fb-stats{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:10px;margin-bottom:18px}
-.fb-stats>div{display:flex;gap:10px;align-items:center;border:1.5px solid #BFDBFE;border-radius:16px;padding:9px 12px}
+.fb-stats{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:10px;margin-bottom:14px}
+.fb-stats>div{display:flex;gap:10px;align-items:center;border:1.5px solid #BFDBFE;border-radius:16px;padding:7px 12px}
 .fb-stats b{display:block;font:800 19px/1.1 "Manrope",sans-serif;color:#172554}.fb-stats span{font-size:11px;color:#64748B;font-weight:600}
 .fb-stats .good i{background:#DCFCE7;color:#15803D;box-shadow:none}.fb-stats .mid i{background:#FEF3C7;color:#B45309;box-shadow:none}.fb-stats .bad i{background:#FEE2E2;color:#B91C1C;box-shadow:none}
 .fb-cell{outline:none;border-radius:6px;min-height:1.3em;word-break:break-word;white-space:pre-wrap}
@@ -324,7 +324,7 @@ const FB_CSS = `
 .fb-cell:empty:before{content:attr(data-ph);color:#94a3b8;font-weight:500}
 .fb-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;line-height:1.38;border:1.5px solid #BFDBFE;border-radius:16px;overflow:hidden}
 .fb-table th{background:#EFF6FF;color:#172554;font:700 10.5px/1.25 "Manrope",sans-serif;text-align:left;padding:10px 8px;border-bottom:1.5px solid #BFDBFE}
-.fb-table td{padding:8px;vertical-align:top;border-bottom:1px solid #E1ECFD}.fb-table tr:last-child td{border-bottom:0}
+.fb-table td{padding:5px 8px;vertical-align:top;border-bottom:1px solid #E1ECFD}.fb-table tr:last-child td{border-bottom:0}
 .fb-table tbody tr:nth-child(even) td{background:#FAFCFF}
 .fb-table tr{break-inside:avoid}
 .fb-table .fb-d .fb-cell{font-weight:700;color:#1D4ED8}
@@ -333,7 +333,7 @@ const FB_CSS = `
 .fb-cell.grade.good{background:#DCFCE7;color:#15803D}.fb-cell.grade.mid{background:#FEF3C7;color:#B45309}.fb-cell.grade.bad{background:#FEE2E2;color:#B91C1C}
 .fb-x{border:0;background:transparent;color:#E5484D;cursor:pointer;padding:4px;border-radius:8px}.fb-x:hover{background:#ffe4e6}
 .fb-empty{text-align:center;color:#64748B;padding:18px 8px;font-size:13px}
-.fb-comment{margin-top:16px;background:#EFF6FF;border-left:4px solid #2563EB;border-radius:6px 16px 16px 6px;padding:11px 14px}
+.fb-comment{margin-top:12px;background:#EFF6FF;border-left:4px solid #2563EB;border-radius:6px 16px 16px 6px;padding:11px 14px}
 .fb-comment-text{font-size:13px;min-height:2.6em}
 .fb-foot{position:absolute;left:0;right:0;bottom:26px;text-align:center}
 .fb-foot b{display:block;font:800 17px/1.2 "Manrope",sans-serif;color:#172554}.fb-foot span{display:block;margin-top:3px;font-size:11.5px;color:#64748B;font-weight:500}
