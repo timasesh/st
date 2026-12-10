@@ -1,19 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, Copy, Inbox, ListChecks, Plus, Users, UserPlus } from 'lucide-react';
+import { BarChart3, Inbox, ListChecks, Maximize2, Plus, Users, UserPlus, X } from 'lucide-react';
 import './crm.css';
 import { CrmProvider, useCrm, type Tab } from './store';
 import { LeadsView } from './LeadsView';
 import { ContactsView } from './ContactsView';
 import { InboxView } from './InboxView';
-import { DuplicatesView } from './DuplicatesView';
 import { AnalyticsView } from './AnalyticsView';
 import { TasksView, useAlmatyNow } from './TasksView';
 import { TaskModal } from './TaskModal';
 import { isOverdue, loadTasks, useTasks } from './tasksStore';
 
 function Shell() {
-  const { ready, error, live, nav, go, unreadTotal, dupCount, reload, toast } = useCrm();
+  const { ready, error, live, nav, go, unreadTotal, reload, toast } = useCrm();
   const [adding, setAdding] = useState(false);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    document.querySelector('.crm-app')?.classList.toggle('full', full);
+    if (!full) return undefined;
+    const prev = document.body.style.overflow; document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.crm-overlay')) setFull(false); };
+    window.addEventListener('keydown', onKey);
+    return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', onKey); document.querySelector('.crm-app')?.classList.remove('full'); };
+  }, [full]);
   const tabsRef = useRef<HTMLDivElement>(null);
   const tasks = useTasks();
   const now = useAlmatyNow();
@@ -25,13 +33,13 @@ function Shell() {
     { id: 'leads', label: 'Заявки', icon: UserPlus },
     { id: 'contacts', label: 'Контакты', icon: Users },
     { id: 'inbox', label: 'Сообщения', icon: Inbox, badge: unreadTotal },
-    { id: 'duplicates', label: 'Дубли', icon: Copy, badge: dupCount },
     { id: 'analytics', label: 'Аналитика', icon: BarChart3 },
     { id: 'tasks', label: 'Задачи', icon: ListChecks, badge: overdue },
   ];
   if (!ready) return <p className="crm-muted">Загружаем CRM…</p>;
   return (
     <div>
+      <button type="button" className="crm-fs-btn" onClick={() => setFull((v) => !v)} aria-label={full ? 'Закрыть полноэкранный режим' : 'На весь экран'} title={full ? 'Закрыть (Esc)' : 'На весь экран'}>{full ? <X size={18} /> : <Maximize2 size={16} />}</button>
       <div className="crm-toolbar" style={{ justifyContent: 'space-between' }}>
         <div ref={tabsRef} className="crm-tabs" role="tablist" aria-label="Разделы CRM">
           {tabs.map(({ id, label, icon: Icon, badge }) => (
@@ -49,7 +57,6 @@ function Shell() {
       {nav.tab === 'leads' && <LeadsView />}
       {nav.tab === 'contacts' && <ContactsView />}
       {nav.tab === 'inbox' && <InboxView />}
-      {nav.tab === 'duplicates' && <DuplicatesView />}
       {nav.tab === 'analytics' && <AnalyticsView />}
       {nav.tab === 'tasks' && <TasksView onAdd={() => setAdding(true)} />}
       {adding && <TaskModal onClose={() => setAdding(false)} onDone={(m) => toast(m)} />}

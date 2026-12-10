@@ -441,8 +441,13 @@ export async function createCrmCore({ kv, emit = () => {} }) {
     const add = (row, l) => {
       row.leads += 1;
       const rank = STATUS_RANK[l.status];
-      if (rank >= 2 || (l.status === 'lost' && l.trial)) row.booked += 1;
-      if (rank >= 3 || ['attended', 'enrolled'].includes(l.trial?.status)) row.done += 1;
+      /* «записался» — пробный когда-либо назначался; «провели» — урок состоялся: отмечен как проведённый, закончился отказом/оплатой
+         после него, либо время урока уже прошло, а неявка не отмечена (посещаемость не отмечена = урок прошёл) */
+      const t = l.trial;
+      const held = rank >= 3 || ['attended', 'enrolled', 'declined'].includes(t?.status)
+        || (t && !t.removed && (t.status === 'scheduled' || t.status === 'trial' || !t.status) && t.scheduledAt && Date.parse(t.scheduledAt) + 60 * 60 * 1000 < Date.now());
+      if (rank >= 2 || t || held) row.booked += 1;
+      if (held) row.done += 1;
       if (l.status === 'paid') row.paid += 1;
       if (l.status === 'lost') row.lost += 1;
     };

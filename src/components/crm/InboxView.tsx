@@ -10,6 +10,9 @@ import { EmojiPicker } from './EmojiPicker';
 
 const CHANNELS: ChannelId[] = ['whatsapp', 'instagram', 'telegram'];
 
+/* черновики по чатам: живут, пока открыта CRM, поэтому не теряются при смене вкладки или чата */
+const drafts = new Map<string, { text: string; staged: File | null }>();
+
 const SETUP: Record<'whatsapp' | 'instagram', { title: string; steps: string[]; vars: string[]; webhook: string }> = {
   whatsapp: {
     title: 'Подключение WhatsApp Cloud API',
@@ -131,6 +134,11 @@ export function InboxView() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [staged, setStaged] = useState<File | null>(null);
   const stickRef = useRef(true);
+  /* при смене чата: черновик уходящего чата сохраняется, поле показывает черновик нового (или пустое) */
+  const draftId = useRef<string | undefined>(nav.convId);
+  const textRef = useRef('');
+  const stagedRef = useRef<File | null>(null);
+  textRef.current = text; stagedRef.current = staged;
   const selectedId = nav.convId && convMap[nav.convId]?.channel === channel ? nav.convId : undefined;
   const selected = selectedId ? convMap[selectedId] : undefined;
   /* высота чата = всё место до низа окна, чтобы переписка и поле ввода помещались без прокрутки страницы */
@@ -138,7 +146,7 @@ export function InboxView() {
     const fit = () => {
       const el = boxRef.current;
       if (!el || window.innerWidth <= 760) { setBoxH(undefined); return; }
-      const top = el.getBoundingClientRect().top + window.scrollY;
+      const top = el.getBoundingClientRect().top + (el.closest('.crm-app.full') ? 0 : window.scrollY);
       setBoxH(Math.max(420, Math.floor(window.innerHeight - top - 20)));
     };
     fit();
@@ -146,6 +154,21 @@ export function InboxView() {
     const t = window.setTimeout(fit, 300);
     return () => { window.removeEventListener('resize', fit); window.clearTimeout(t); };
   });
+  useLayoutEffect(() => {
+    const prev = draftId.current;
+    if (prev === selectedId) { const d = selectedId ? drafts.get(selectedId) : undefined; if (d && !textRef.current && !stagedRef.current) { setText(d.text); setStaged(d.staged); } return undefined; }
+    if (prev) { if (textRef.current || stagedRef.current) drafts.set(prev, { text: textRef.current, staged: stagedRef.current }); else drafts.delete(prev); }
+    const next = selectedId ? drafts.get(selectedId) : undefined;
+    setText(next?.text || ''); setStaged(next?.staged || null);
+    draftId.current = selectedId;
+    return undefined;
+  }, [selectedId]);
+  /* и при уходе с вкладки «Сообщения» тоже запоминаем набранное */
+  useEffect(() => () => {
+    const id = draftId.current;
+    if (!id) return;
+    if (textRef.current || stagedRef.current) drafts.set(id, { text: textRef.current, staged: stagedRef.current }); else drafts.delete(id);
+  }, []);
   /* уведомления не показываем, пока этот чат открыт на экране */
   useEffect(() => { setOpenConv(selectedId || null); return () => setOpenConv(null); }, [selectedId]);
 

@@ -373,3 +373,12 @@
   .crm-lead { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
 .crm-lead.dragging { opacity: .35; }
+
+/* «на весь экран» — на всю область сайта, не на весь экран ноутбука */
+.crm-app { position: relative; }
+.crm-fs-btn { position: absolute; top: -4px; right: 0; z-index: 3; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; box-shadow: var(--shadow); }
+.crm-fs-btn:hover { border-color: var(--brand); color: var(--brand); }
+.crm-app.full { position: fixed; inset: 0; z-index: 59; overflow: auto; padding: 20px 24px 24px; background: var(--bg); }
+.crm-app.full .crm-fs-btn { position: fixed; top: 14px; right: 18px; }
+.crm-app.full .crm-toolbar { padding-right: 52px; }
+@media (max-width: 760px) { .crm-app.full { padding: 12px; } .crm-app.full .crm-toolbar { padding-right: 48px; } }

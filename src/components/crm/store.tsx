@@ -3,7 +3,7 @@ import { crmApi } from './api';
 import type { ChannelId, ChannelState, Contact, Conversation, Lead, Message, Status } from './types';
 import { OPEN_CHAT_EVENT, OPEN_TAB_EVENT, takePendingChat, takePendingTab, type OpenChat } from './notify';
 
-export type Tab = 'leads' | 'contacts' | 'inbox' | 'duplicates' | 'analytics' | 'tasks';
+export type Tab = 'leads' | 'contacts' | 'inbox' | 'analytics' | 'tasks';
 export type Nav = { tab: Tab; leadId?: string; contactId?: string; convId?: string; channel?: ChannelId };
 
 type Bootstrap = { statuses: Status[]; channels: ChannelState; leads: Lead[]; contacts: Contact[]; conversations: Conversation[]; duplicates: number };
@@ -44,6 +44,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
   const [dupCount, setDupCount] = useState(0);
   const [nav, setNav] = useState<Nav>({ tab: 'leads' });
   const [toastState, setToastState] = useState<{ text: string; tone: 'ok' | 'bad' } | null>(null);
+  const lastInbox = useRef<Nav | null>(null);
   const listeners = useRef(new Set<(convId: string, message: Message) => void>());
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -110,7 +111,12 @@ export function CrmProvider({ children }: { children: ReactNode }) {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToastState(null), 3500);
   }, []);
-  const go = useCallback((next: Partial<Nav> & { tab?: Tab }) => setNav((prev) => (next.tab ? ({ ...next, tab: next.tab } as Nav) : { ...prev, ...next })), []);
+  /* вкладка «Сообщения» помнит последний открытый канал и чат: при возврате с другой вкладки они на месте */
+  useEffect(() => { if (nav.tab === 'inbox') lastInbox.current = nav; }, [nav]);
+  const go = useCallback((next: Partial<Nav> & { tab?: Tab }) => setNav((prev) => {
+    if (next.tab === 'inbox' && next.convId === undefined && !('convId' in next) && lastInbox.current) return { ...lastInbox.current, ...next, tab: 'inbox' } as Nav;
+    return next.tab ? ({ ...next, tab: next.tab } as Nav) : { ...prev, ...next };
+  }), []);
   const subscribeMessages = useCallback((fn: (convId: string, message: Message) => void) => {
     listeners.current.add(fn);
     return () => { listeners.current.delete(fn); };

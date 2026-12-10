@@ -331,7 +331,7 @@ export function createCrm(deps) {
         const phones = [...new Set(patch.phones.map(normalizePhone).filter(Boolean))].slice(0, 6);
         for (const p of phones) {
           const other = [...core.maps.contact.values()].find((c) => c.id !== id && !c.archived && c.kind === contact.kind && c.phones.includes(p));
-          if (other) throw err(409, `Номер +${p} уже есть у контакта «${other.name || 'без имени'}». Откройте вкладку «Дубли», чтобы их объединить.`);
+          if (other) throw err(409, `Номер +${p} уже есть у контакта «${other.name || 'без имени'}». Откройте карточку этого контакта и привяжите номер к нему.`);
         }
         contact.phones = phones;
       }
