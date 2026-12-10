@@ -40,6 +40,7 @@ const schedulePath = path.join(dataDir, 'schedule.json');
 const auditLogPath = path.join(dataDir, 'admin-audit.json');
 const inboxesPath = path.join(dataDir, 'account-inboxes.json');
 const studentLessonHistoryPath = path.join(dataDir, 'student-lesson-history.json');
+const feedbackMarksPath = path.join(dataDir, 'feedback-marks.json');
 const studentTestsPath = path.join(dataDir, 'student-tests.json');
 const homeworkAttachmentsPath = path.join(dataDir, 'homework-attachments.json');
 const homeworkAttachmentsBucket = 'homework-attachments';
@@ -3116,6 +3117,52 @@ app.get('/api/admin/teacher-reports/:studentId', requireAdmin, async (req, res) 
     const pending = student.teacherId ? (await collectReportSlots(student.teacherId)).filter((s) => s.subjectId === student.id) : [];
     return res.json({ entries, pending });
   } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось загрузить отчёты ученика.' }); }
+});
+
+/* Обратная связь родителям: отметка «PDF сформирован» хранится по ученику; отчёты после неё считаются новыми */
+async function readFeedbackMarks() {
+  if (supabase) {
+    const result = await supabase.from('app_settings').select('value').eq('key', 'feedback_marks').maybeSingle();
+    if (result.error) throw new Error(`Could not load feedback marks: ${result.error.message}`);
+    return result.data?.value ? JSON.parse(result.data.value) : {};
+  }
+  return readJsonFileOr(feedbackMarksPath, {});
+}
+async function writeFeedbackMarks(marks) {
+  if (supabase) {
+    const result = await supabase.from('app_settings').upsert({ key: 'feedback_marks', value: JSON.stringify(marks) });
+    if (result.error) throw new Error(`Could not save feedback marks: ${result.error.message}`);
+    return;
+  }
+  await fs.mkdir(dataDir, { recursive: true });
+  const temporaryPath = `${feedbackMarksPath}.tmp`;
+  await fs.writeFile(temporaryPath, JSON.stringify(marks, null, 2), { mode: 0o600 });
+  await fs.rename(temporaryPath, feedbackMarksPath);
+}
+app.get('/api/admin/feedback/summary', requireAdmin, async (_req, res) => {
+  await refreshAccounts();
+  try {
+    const marks = await readFeedbackMarks();
+    const students = accounts.filter((a) => a.role === 'student' && a.status !== 'withdrawn');
+    const rows = await Promise.all(students.map(async (student) => {
+      const reported = (await readStudentLessonHistory(student.id)).filter((e) => e.reported);
+      const since = marks[student.id] || '';
+      return [student.id, { count: reported.filter((e) => !since || String(e.createdAt || '') > since).length, total: reported.length, lastFeedbackAt: since }];
+    }));
+    return res.json({ summary: Object.fromEntries(rows) });
+  } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось загрузить сводку обратной связи.' }); }
+});
+app.post('/api/admin/feedback/:studentId/mark', requireAdmin, async (req, res) => {
+  await refreshAccounts();
+  try {
+    const student = accounts.find((a) => a.id === req.params.studentId && a.role === 'student');
+    if (!student) return res.status(404).json({ error: 'Ученик не найден.' });
+    const marks = await readFeedbackMarks();
+    marks[student.id] = new Date().toISOString();
+    await writeFeedbackMarks(marks);
+    await recordAdminAuditSafely(req.adminSession.sub, 'Сформирована обратная связь родителям', `${student.firstName} ${student.lastName}`);
+    return res.json({ lastFeedbackAt: marks[student.id] });
+  } catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось сохранить отметку.' }); }
 });
 
 async function readSkyQuestProgress() {
