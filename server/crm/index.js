@@ -38,6 +38,10 @@ export function createCrm(deps) {
       readyResolve();
       if (!core.meta().importedAt) await runImport().catch((e) => console.warn('CRM import:', e.message));
       await syncNow().catch((e) => console.warn('CRM trial sync:', e.message));
+      if (!core.meta().waRepliesBackfilled) {
+        const moved = await core.exclusive(() => core.backfillWhatsappReplies()).catch((e) => { console.warn('CRM backfill WhatsApp:', e.message); return null; });
+        if (moved !== null) { core.meta().waRepliesBackfilled = new Date().toISOString(); await core.saveMeta(); console.log(`CRM: заявок сдвинуто в «Связались» по ответам в WhatsApp: ${moved}`); }
+      }
       setInterval(() => { for (const res of clients) { try { res.write(': ping\n\n'); } catch { clients.delete(res); } } }, 25000).unref();
       console.log(`CRM: загружено заявок ${core.maps.lead.size}, контактов ${core.maps.contact.size}, диалогов ${core.maps.conv.size}`);
       const d = channels.diagnose();
@@ -182,6 +186,17 @@ export function createCrm(deps) {
       }));
       if (result?.isNewConv && !item.echo) void notifyNew(channel, item.name || item.phone || item.externalId, item.text);
       if (channel === 'whatsapp' && !item.echo && result?.conv && !result.duplicate) void maybeAutoReply(result.conv, item.text);
+      /* клиент написал в WhatsApp больше одного сообщения → заявка переходит на следующий этап воронки («Связались») */
+      if (channel === 'whatsapp' && !item.echo && result?.conv && !result.duplicate && (result.conv.inCount || 0) >= 2) {
+        const conv = result.conv;
+        void core.exclusive(async () => {
+          const lead = [...core.maps.lead.values()].find((l) => l.contactId === conv.contactId && !l.archived && l.status === 'new');
+          if (lead) {
+            await core.applyStatus(lead, 'contacted', { text: 'Клиент написал второе сообщение в WhatsApp' });
+            await core.put('lead', lead);
+          }
+        }).catch((error) => console.warn('CRM: статус заявки (2-е сообщение):', error.message));
+      }
     }
   }
 

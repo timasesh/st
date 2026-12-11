@@ -395,7 +395,7 @@ export async function createCrmCore({ kv, emit = () => {} }) {
         id: uuid(), channel, externalId, contactId: contact.id,
         title: clip(profile.name, 80) || (profile.username ? `@${profile.username}` : contact.name) || externalId,
         username: clip(profile.username, 60), phone, lastAt: t, lastText: '', lastDir: dir, unread: 0,
-        msgChunk: 0, msgSeq: 0, recentExt: [], archived: false, createdAt: t, updatedAt: t,
+        msgChunk: 0, msgSeq: 0, inCount: 0, recentExt: [], archived: false, createdAt: t, updatedAt: t,
       };
       const recent = [...maps.lead.values()].some((l) => l.contactId === contact.id && !l.archived && Date.now() - Date.parse(l.createdAt) < 60 * 86400000);
       if (createLead && !linked && !recent) {
@@ -415,12 +415,34 @@ export async function createCrmCore({ kv, emit = () => {} }) {
     conv.lastAt = saved.at; conv.lastDir = dir; conv.lastAuto = auto;
     conv.lastText = saved.text || (saved.attachments[0] ? `[${saved.attachments[0].label || saved.attachments[0].type}]` : '');
     if (dir === 'in') conv.unread = (conv.unread || 0) + 1; else if (!auto) conv.unread = 0;
+    if (dir === 'in') conv.inCount = (conv.inCount ?? 1) + 1; /* сколько сообщений прислал клиент (для старых диалогов считаем, что одно уже было) */
     if (profile.username && !conv.username) conv.username = clip(profile.username, 60);
     await put('conv', conv, pending);
     emit('message', { convId: conv.id, message: saved, conv: { id: conv.id, channel: conv.channel, title: conv.title, phone: conv.phone || '', username: conv.username || '' } });
     const persisted = Promise.all(pending);
     if (fast) persisted.catch((error) => console.warn('CRM: не удалось сохранить сообщение:', error.message)); else await persisted;
     return { conv, message: saved, isNewConv, isNewLead };
+  }
+
+  /* Разово: пересчитать входящие в WhatsApp-диалогах и сдвинуть заявки «Новая» → «Связались», если клиент написал больше одного сообщения */
+  async function backfillWhatsappReplies() {
+    let moved = 0;
+    for (const conv of [...maps.conv.values()]) {
+      if (conv.channel !== 'whatsapp' || conv.archived) continue;
+      let count = 0;
+      for (let n = conv.msgChunk || 0; n >= 0; n -= 1) {
+        for (const m of await readChunk(conv.id, n)) if (m.dir === 'in' && !m.auto) count += 1;
+      }
+      if (conv.inCount !== count) { conv.inCount = count; await put('conv', conv); }
+      if (count < 2) continue;
+      for (const lead of [...maps.lead.values()]) {
+        if (lead.contactId !== conv.contactId || lead.archived || lead.status !== 'new') continue;
+        await applyStatus(lead, 'contacted', { text: 'Клиент написал больше одного сообщения в WhatsApp' });
+        await put('lead', lead);
+        moved += 1;
+      }
+    }
+    return moved;
   }
 
   /* ───── аналитика ───── */
@@ -472,7 +494,7 @@ export async function createCrmCore({ kv, emit = () => {} }) {
     init, exclusive, put, drop, maps, meta: () => meta, saveMeta, view,
     blankContact, resolveContacts, findParentByPhone, findAnyByPhone,
     newLead, getLead, applyStatus, timeline, deleteLeads,
-    findDuplicates, mergeContacts, pairKey, syncTrials, ingest, appendMessage, getMessages, findMessage, convByExternal, analytics,
+    findDuplicates, mergeContacts, pairKey, syncTrials, ingest, appendMessage, getMessages, findMessage, convByExternal, backfillWhatsappReplies, analytics,
     uuid, kv,
   };
 }
