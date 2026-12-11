@@ -265,15 +265,7 @@ export default function Landing() {
 
       {/* 5. О центре */}
       <section id="about" className="lp-section">
-        <div className="lp-wrap grid items-center gap-10 lg:grid-cols-[auto_1fr] lg:gap-16">
-          <figure className="relative isolate mx-auto text-center lg:mx-0 lg:text-left">
-            <Letter ch="S" size={120} phase={3.7} spin={[-0.26, 0.45, -0.17]} className="-bottom-8 -right-20 -z-10 hidden sm:block" />
-            <img src="/static/founder.jpg" alt="Тимур Тлеужанов, основатель Study Task" width={400} height={400} loading="lazy" className="mx-auto h-56 w-56 rounded-[40px] border-2 border-border object-cover shadow-[0_8px_0_#93C5FD] lg:mx-0" />
-            <figcaption className="mt-5">
-              <span className="block font-display text-lg font-extrabold text-navy">Тимур Тлеужанов</span>
-              <span className="block text-sm text-muted">Основатель Study Task</span>
-            </figcaption>
-          </figure>
+        <div className="lp-wrap">
           <div>
             <span className="lp-eyebrow">О центре</span>
             <h2 className="lp-h2 mt-4">Работаем с 2023 года</h2>
