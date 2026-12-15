@@ -8,7 +8,8 @@ import path from 'node:path';
 import { createBookShop, BOOK_PRICE } from '../server/book-shop.js';
 
 async function setup(opt = {}) {
-  const qutCalls = [];
+  const qutCalls = []; let stored = null;
+  const storage = { read: async () => { if (!stored) throw new Error('empty'); return stored; }, write: async (buf) => { stored = Buffer.from(buf); return 'disk'; } };
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shop-'));
   const pdfPath = path.join(dir, 'book.pdf'); if (!opt.noPdf) await fs.writeFile(pdfPath, '%PDF-1.4 test');
   const shopStore = { orders: {} }; const book = {}; const calls = []; const admin = []; let saves = 0;
@@ -17,7 +18,7 @@ async function setup(opt = {}) {
     tgCall: async (method, body) => { calls.push({ method, body }); return {}; },
     tgUpload: async (method, fields, field, blob, name) => { calls.push({ method, fields, field, name, size: blob.size }); return { document: { file_id: 'FILE1' } }; },
     notifyAdmins: async (text, withButton, markup) => { admin.push({ text, markup }); },
-    isAdminTg: (id) => String(id) === '1', publicUrl: 'https://example.test', requireAdmin: (_q, _s, next) => next(), recordAudit: async () => {}, pdfPath,
+    isAdminTg: (id) => String(id) === '1', publicUrl: 'https://example.test', requireAdmin: (_q, _s, next) => next(), recordAudit: async () => {}, pdfPath, storage,
     fetchImpl: async (url, init) => { const body = init.body ? JSON.parse(init.body) : null; qutCalls.push({ url, method: init.method, headers: init.headers, body }); if (opt.qutError) return { ok: false, status: 503, json: async () => ({ error: opt.qutError, message: 'касса' }) }; if (init.method === 'POST' && /\/invoices$/.test(url)) return { ok: true, status: 201, json: async () => ({ id: `inv_${qutCalls.length}`, status: 'pending', amount: body.amount, payUrl: `https://qut.kz/pay/inv_${qutCalls.length}`, expiresAt: 'x' }) }; if (/live=1/.test(url)) return { ok: true, status: 200, json: async () => ({ id: url.split('/invoices/')[1].split('?')[0], status: opt.liveStatus || 'pending', amount: 1990 }) }; return { ok: true, status: 200, json: async () => ({}) }; },
   });
   const app = express(); app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } })); shop.registerRoutes(app);
@@ -197,5 +198,26 @@ test('админ-API: список, итог, подтвердить, выдат
     assert.equal((await post(`/api/admin/book-orders/${id}/resend`)).status, 400); // бот ещё не открыт
     assert.equal((await post('/api/admin/book-orders/zzzz/confirm')).status, 404);
     assert.equal(r.status, 'pending');
+  } finally { server.close(); }
+});
+
+test('админка: замена файла пособия и скачивание, новый файл уходит покупателям', async () => {
+  const { server, post, base, shop, calls, shopStore } = await setup();
+  try {
+    let info = await (await fetch(`${base}/api/admin/book-file`)).json(); assert.equal(info.source, 'default'); assert.equal(info.canUpload, true);
+    const r = await (await post('/api/book/shop/order', { name: 'Айгуль', phone: '87001112233' })).json();
+    const o = Object.values(shopStore.orders)[0];
+    await shop.claim(77, '77', r.token);
+    await shop.handleCallback({ id: 'c', data: `shop:ok:${o.id}`, from: { id: 1 }, message: { chat: { id: 1 }, message_id: 1 } });
+    assert.equal(calls.filter((c) => c.field === 'document').length, 1); assert.equal(shopStore.pdfFileId, 'FILE1');
+    const put = (body, headers = {}) => fetch(`${base}/api/admin/book-file`, { method: 'POST', headers: { 'Content-Type': 'application/pdf', ...headers }, body });
+    assert.equal((await put('not a pdf')).status, 400);
+    assert.equal((await put('')).status, 400);
+    const ok = await put('%PDF-1.7 new version of the book', { 'x-file-name': encodeURIComponent('Пособие v2.pdf') }); assert.equal(ok.status, 200);
+    info = await (await fetch(`${base}/api/admin/book-file`)).json(); assert.equal(info.source, 'uploaded'); assert.equal(info.name, 'Пособие v2.pdf'); assert.equal(info.size, 32);
+    const dl = await fetch(`${base}/api/admin/book-file/download`); assert.equal(dl.headers.get('content-type'), 'application/pdf'); assert.equal(await dl.text(), '%PDF-1.7 new version of the book');
+    assert.equal(shopStore.pdfFileId, ''); // кэш Telegram сброшен
+    const resend = await (await post(`/api/admin/book-orders/${o.id}/resend`)).json(); assert.equal(resend.ok, true);
+    const docs = calls.filter((c) => c.field === 'document'); assert.equal(docs.length, 2); assert.equal(docs[1].size, 32); // ушёл новый файл
   } finally { server.close(); }
 });

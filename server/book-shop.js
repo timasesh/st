@@ -3,6 +3,7 @@
 // Запасной путь без API: кнопка «Я оплатил» → администратор подтверждает в боте.
 // Заказы лежат в общем хранилище бота (store.shop), как и участники пособия.
 import crypto from 'node:crypto';
+import express from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +20,9 @@ const same = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 const normPhone = (v) => { let d = String(v || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '8') d = `7${d.slice(1)}`; if (d.length === 10) d = `7${d}`; return /^7\d{10}$/.test(d) ? d : ''; };
 const fmtPhone = (d) => `+7 ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7, 9)} ${d.slice(9)}`;
 
-export function createBookShop({ getShop, getBook, save, say, tgCall, tgUpload, notifyAdmins, isAdminTg, publicUrl, requireAdmin, recordAudit, pdfPath = PDF_PATH, fetchImpl = fetch }) {
+const rawPdf = express.raw({ type: ['application/pdf', 'application/octet-stream'], limit: '55mb' });
+
+export function createBookShop({ getShop, getBook, save, say, tgCall, tgUpload, notifyAdmins, isAdminTg, publicUrl, requireAdmin, recordAudit, pdfPath = PDF_PATH, fetchImpl = fetch, storage = null }) {
   const cabinetUrl = `${publicUrl}/book-app`;
   const cabinetMarkup = { inline_keyboard: [[{ text: 'Перейти в кабинет', web_app: { url: cabinetUrl } }]] };
   const reply = (chatId, text, extra = {}) => tgCall('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
@@ -33,16 +36,22 @@ export function createBookShop({ getShop, getBook, save, say, tgCall, tgUpload, 
   const stamp = () => new Date().toISOString();
 
   /* ───── файл пособия ───── */
+  /* Загруженный в админке файл (storage) важнее файла из репозитория (private/…pdf). Подпись файла меняется при замене, и Telegram-кэш file_id сбрасывается. */
+  async function loadPdf() {
+    const meta = getShop().pdf;
+    if (meta && storage) { try { const buffer = await storage.read(meta); if (buffer?.length) return { buffer, sig: `u:${meta.at}:${meta.size}`, source: 'uploaded', meta }; } catch (error) { console.warn('book pdf storage:', error.message); } }
+    const st = await fs.stat(pdfPath);
+    return { buffer: null, sig: `d:${st.size}:${Math.round(st.mtimeMs)}`, source: 'default', meta: { name: path.basename(pdfPath), size: st.size, at: new Date(st.mtimeMs).toISOString() } };
+  }
   async function sendPdf(tgId, caption) {
-    const shop = getShop();
-    const st = await fs.stat(pdfPath); const sig = `${st.size}:${Math.round(st.mtimeMs)}`;
-    if (shop.pdfFileId && shop.pdfSig === sig) {
+    const shop = getShop(); const file = await loadPdf();
+    if (shop.pdfFileId && shop.pdfSig === file.sig) {
       try { await tgCall('sendDocument', { chat_id: tgId, document: shop.pdfFileId, caption, parse_mode: 'HTML' }); return; }
       catch (error) { console.warn('book pdf file_id:', error.message); }
     }
-    const buf = await fs.readFile(pdfPath);
+    const buf = file.buffer || await fs.readFile(pdfPath);
     const data = await tgUpload('sendDocument', { chat_id: String(tgId), caption, parse_mode: 'HTML' }, 'document', new Blob([buf], { type: 'application/pdf' }), PDF_NAME);
-    shop.pdfFileId = data?.document?.file_id || ''; shop.pdfSig = sig; await save();
+    shop.pdfFileId = data?.document?.file_id || ''; shop.pdfSig = file.sig; await save();
   }
 
   /* ───── выдача: PDF + участник пособия (кабинет с тестами) ───── */
@@ -249,9 +258,33 @@ export function createBookShop({ getShop, getBook, save, say, tgCall, tgUpload, 
       return res.json({ ok: true });
     });
 
+    /* админ: файл пособия (замена и скачивание) */
+    app.get('/api/admin/book-file', requireAdmin, async (_req, res) => {
+      try { const f = await loadPdf(); return res.json({ source: f.source, name: f.meta.name, size: f.meta.size, updatedAt: f.meta.at, by: f.meta.by || '', canUpload: Boolean(storage), maxMb: 50 }); }
+      catch (error) { return res.json({ source: 'missing', name: '', size: 0, updatedAt: '', by: '', canUpload: Boolean(storage), maxMb: 50, error: 'Файл пособия не найден. Загрузите PDF.' }); }
+    });
+    app.get('/api/admin/book-file/download', requireAdmin, async (_req, res) => {
+      try { const f = await loadPdf(); const buf = f.buffer || await fs.readFile(pdfPath); res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${PDF_NAME}"`, 'Cache-Control': 'no-store' }); return res.send(buf); }
+      catch { return res.status(404).json({ error: 'Файл не найден.' }); }
+    });
+    app.post('/api/admin/book-file', requireAdmin, rawPdf, async (req, res) => {
+      try {
+        if (!storage) return res.status(501).json({ error: 'Хранилище файлов не настроено.' });
+        const buf = req.body;
+        if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'Выберите PDF-файл.' });
+        if (buf.subarray(0, 5).toString('ascii') !== '%PDF-') return res.status(400).json({ error: 'Это не PDF-файл.' });
+        if (buf.length > 50 * 1024 * 1024) return res.status(400).json({ error: 'Файл больше 50 МБ: Telegram не отправит его боту.' });
+        let name = 'posobie.pdf'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)).split(/[\/]/).pop().slice(0, 120); } catch { /* имя по умолчанию */ }
+        const where = await storage.write(buf);
+        const shop = getShop(); shop.pdf = { where, name, size: buf.length, at: stamp(), by: String(req.adminSession?.sub || '') }; shop.pdfFileId = ''; shop.pdfSig = '';
+        await save(); await recordAudit?.(req.adminSession?.sub, 'Заменён файл пособия', name);
+        return res.json({ ok: true, name, size: buf.length, updatedAt: shop.pdf.at });
+      } catch (error) { console.error('Book file upload:', error); return res.status(500).json({ error: 'Не удалось сохранить файл. Попробуйте ещё раз.' }); }
+    });
+
     /* админ: список и ручные действия */
     app.get('/api/admin/book-orders', requireAdmin, (_req, res) => {
-      const list = Object.values(orders()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((o) => ({ id: o.id, code: o.code, name: o.name, phone: fmtPhone(o.phone), amount: o.amount, status: o.status, createdAt: o.createdAt, paidAt: o.paidAt || '', delivered: Boolean(o.deliveredAt), telegram: Boolean(o.tgId), claimedPaid: Boolean(o.paidClaimAt), invoiceStatus: o.invoice?.status || '' }));
+      const list = Object.values(orders()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((o) => ({ id: o.id, code: o.code, name: o.name, phone: fmtPhone(o.phone), amount: o.amount, status: o.status, createdAt: o.createdAt, paidAt: o.paidAt || '', delivered: Boolean(o.deliveredAt), telegram: Boolean(o.tgId), claimedPaid: Boolean(o.paidClaimAt), invoiceStatus: o.invoice?.status || '', receiptUrl: o.receiptUrl || '', how: String(o.confirmedBy || '').startsWith('qutpay') ? 'QutPay' : o.confirmedBy ? 'вручную' : '' }));
       const paid = list.filter((o) => o.status === 'paid');
       res.json({ price: BOOK_PRICE, total: paid.reduce((s, o) => s + o.amount, 0), paidCount: paid.length, autoPay: Boolean(qut().key), sandbox: qut().key.startsWith('qp_test_'), orders: list });
     });

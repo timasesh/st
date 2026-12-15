@@ -129,7 +129,28 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
     return result;
   };
   const book = createBookBot({ tgCall, say, getBook: () => store.book, save, notifyAdmins: (text, withButton) => notifyAdmins(text, withButton), publicUrl, verifyInitData: (d) => verifyInitData(d) });
-  const shop = createBookShop({ getShop: () => (store.shop ||= { orders: {} }), getBook: () => store.book, save, say, tgCall, tgUpload, notifyAdmins: (text, withButton, markup) => notifyAdmins(text, withButton, markup), isAdminTg: (id) => Boolean(store.admins[String(id)]), publicUrl, requireAdmin, recordAudit });
+  /* файл пособия, загруженный в админке: Supabase Storage (бакет products), иначе диск DATA_DIR */
+  const bookStorage = {
+    async read(meta) {
+      if (meta.where === 'supabase') { const sb = getSupabase(); if (sb) { const d = await sb.storage.from('products').download('posobie.pdf'); if (!d.error && d.data) return Buffer.from(await d.data.arrayBuffer()); } }
+      return fs.readFile(path.join(dataDir, 'products', 'posobie.pdf'));
+    },
+    async write(buf) {
+      const sb = getSupabase();
+      if (sb) {
+        try {
+          await sb.storage.createBucket('products', { public: false }); /* если бакет уже есть, вернётся ошибка: это нормально */
+          const up = await sb.storage.from('products').upload('posobie.pdf', buf, { contentType: 'application/pdf', upsert: true });
+          if (!up.error) return 'supabase';
+          console.warn('book pdf supabase:', up.error.message);
+        } catch (error) { console.warn('book pdf supabase:', error.message); }
+      }
+      const dir = path.join(dataDir, 'products'); await fs.mkdir(dir, { recursive: true });
+      const tmp = path.join(dir, 'posobie.pdf.tmp'); await fs.writeFile(tmp, buf, { mode: 0o600 }); await fs.rename(tmp, path.join(dir, 'posobie.pdf'));
+      return 'disk';
+    },
+  };
+  const shop = createBookShop({ getShop: () => (store.shop ||= { orders: {} }), getBook: () => store.book, save, say, tgCall, tgUpload, notifyAdmins: (text, withButton, markup) => notifyAdmins(text, withButton, markup), isAdminTg: (id) => Boolean(store.admins[String(id)]), publicUrl, requireAdmin, recordAudit, storage: bookStorage });
   const sendPlain = async (chatId, text) => (await tgCall('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true })).message_id;
   const fileUrl = async (fileId) => `https://api.telegram.org/file/bot${token}/${(await tgCall('getFile', { file_id: fileId })).file_path}`;
   /* Аватар пользователя: последнее фото профиля (бот видит его, если пользователь не скрыл настройками приватности). */
