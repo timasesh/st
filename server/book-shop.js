@@ -230,6 +230,7 @@ export function createBookShop({ getShop, getBook, save, say, tgCall, tgUpload, 
       o.events.push(dedupe); if (o.events.length > 30) o.events.shift();
       if (event === 'invoice.paid') {
         if (Number(inv.amount) !== o.amount) {
+          o.events.pop(); /* не считаем обработанным: верное уведомление всё ещё должно пройти */
           await save();
           void Promise.resolve(notifyAdmins?.(`⚠️ <b>QutPay: сумма не совпала</b>\n${orderLine(o)}\nПришло ${esc(inv.amount)} ₸. Заказ не подтверждён, проверьте вручную.`, false, adminButtons(o))).catch(() => {});
           return res.json({ ok: true, amountMismatch: true });
@@ -259,7 +260,7 @@ export function createBookShop({ getShop, getBook, save, say, tgCall, tgUpload, 
         const o = orders()[String(req.params.id)];
         if (!o) return res.status(404).json({ error: 'Заказ не найден.' });
         const by = `admin:${req.adminSession?.sub || ''}`;
-        if (action === 'confirm') { const r = await confirm(o, by); await recordAudit?.(req.adminSession.sub, 'Подтверждена оплата пособия', o.code); return res.json({ ok: true, delivered: r.delivered, waitingForTelegram: !o.tgId }); }
+        if (action === 'confirm') { const r = await confirm(o, by); await recordAudit?.(req.adminSession?.sub, 'Подтверждена оплата пособия', o.code); return res.json({ ok: true, delivered: r.delivered, waitingForTelegram: !o.tgId }); }
         if (action === 'reject') { const ok = await reject(o, by); return res.json({ ok }); }
         if (action === 'simulate') { /* песочница QutPay: имитация оплаты, чтобы проверить всю цепочку без денег */
           if (!qut().key.startsWith('qp_test_')) return res.status(400).json({ error: 'Доступно только с тестовым ключом qp_test_.' });
