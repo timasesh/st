@@ -117,7 +117,7 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
     if (crmHooks && !store.admins[String(chatId)] && !store.book[String(chatId)]) void Promise.resolve(crmHooks.outgoing(chatId, text)).catch((error) => console.warn('CRM telegram out:', error.message));
     return result;
   };
-  const book = createBookBot({ tgCall, say, getBook: () => store.book, save, notifyAdmins: (text, withButton) => notifyAdmins(text, withButton), secret: webhookSecret || 'dev-book-secret', publicUrl });
+  const book = createBookBot({ tgCall, say, getBook: () => store.book, save, notifyAdmins: (text, withButton) => notifyAdmins(text, withButton), publicUrl, verifyInitData: (d) => verifyInitData(d) });
   const sendPlain = async (chatId, text) => (await tgCall('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true })).message_id;
   const fileUrl = async (fileId) => `https://api.telegram.org/file/bot${token}/${(await tgCall('getFile', { file_id: fileId })).file_path}`;
   /* Аватар пользователя: последнее фото профиля (бот видит его, если пользователь не скрыл настройками приватности). */

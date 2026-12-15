@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createBookBot, BOOK_CODE } from '../server/book-bot.js';
-import { getBank } from '../server/book-tests.js';
+import { getBank, BOOK_KEYS } from '../server/book-tests.js';
 
 function setup() {
   const book = {}; const sent = [];
   const bot = createBookBot({
     tgCall: async (method, body) => { sent.push({ method, body }); return {}; },
     say: async (chatId, text, extra) => { sent.push({ method: 'say', chatId, text, extra }); },
-    getBook: () => book, save: async () => {}, notifyAdmins: async () => {}, secret: 'test-secret', publicUrl: 'https://example.test',
+    getBook: () => book, save: async () => {}, notifyAdmins: async () => {}, publicUrl: 'https://example.test',
+    verifyInitData: (d) => (/^ok:(\d+)$/.test(d) ? { id: Number(d.slice(3)) } : null),
   });
   return { bot, book, sent };
 }
@@ -22,10 +23,14 @@ test('банк темы 1: 100 уникальных заданий, у кажд�
   for (const q of bank.questions) assert.equal(new Set([q.answer, ...q.wrong]).size, 5);
   assert.equal(getBank(2).questions.length, 100);
   assert.equal(new Set(getBank(2).questions.map((q) => q.text)).size, 100);
-  assert.equal(getBank(3), null);
+  const b3 = getBank(3).questions; assert.equal(b3.length, 100); assert.equal(new Set(b3.map((q) => q.text + (q.figure || ''))).size, 100);
+  assert.ok(b3.filter((q) => q.figure).length >= 30);
+  for (const n of [4, 5, 6, 7, 8, 9, 10]) { const b = getBank(n).questions; assert.equal(b.length, 40); assert.equal(new Set(b.map((q) => q.text + (q.figure || ''))).size, 40);
+    for (const q of b) { assert.equal(new Set([q.answer, ...q.wrong]).size, 5); assert.equal(q.wrong.length, 4); } }
+  assert.equal(getBank(11), null);
 });
 
-test('код 6767 → имя → панель только с тестом 1 → ссылка на сайт → тест и результат', async () => {
+test('код 6767 → имя → кнопка «Перейти в кабинет» → Mini App: тесты по порядку', async () => {
   const { bot, book, sent } = setup();
   assert.equal(BOOK_CODE, '6767');
   assert.equal(await bot.handleMessage(msg('hello'), '5', { linked: false }), false);
@@ -34,36 +39,46 @@ test('код 6767 → имя → панель только с тестом 1 →
   await bot.handleMessage(msg('А'), '5', { linked: false });
   assert.equal(book['5'].name, '');
   await bot.handleMessage(msg('Айгуль'), '5', { linked: false });
-  const kb = sent.at(-1).extra.reply_markup.inline_keyboard;
-  assert.equal(kb.length, 1); assert.match(kb[0][0].text, /Открыть тест 1/);
-  await bot.handleCallback({ id: 'c', from: { id: 5 }, message: { chat: { id: 5 } }, data: 'bk:open:2' });
-  assert.ok(sent.at(-1).body?.show_alert);
-  await bot.handleCallback({ id: 'c', from: { id: 5 }, message: { chat: { id: 5 } }, data: 'bk:open:1' });
-  const url = sent.at(-1).extra.reply_markup.inline_keyboard[0][0].url;
-  assert.match(url, /^https:\/\/example\.test\/book-test\?t=/);
-  const token = new URL(url).searchParams.get('t');
+  const btn = sent.filter((x) => x.method === 'say').at(-1).extra.reply_markup.inline_keyboard[0][0];
+  assert.equal(btn.text, 'Перейти в кабинет'); assert.equal(btn.web_app.url, 'https://example.test/book-app');
 
   const app = express(); app.use(express.json()); bot.registerRoutes(app); const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
+  const H = { 'Content-Type': 'application/json', 'X-Tg-Init-Data': 'ok:5' };
+  const post = (path, body, headers = H) => fetch(`${base}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
   try {
-    assert.equal((await fetch(`${base}/api/book/test?t=bad&n=1`)).status, 401);
-    assert.equal((await fetch(`${base}/api/book/test?t=${encodeURIComponent(token)}&n=2`)).status, 403);
-    const a = await (await fetch(`${base}/api/book/test?t=${encodeURIComponent(token)}&n=1`)).json();
-    const b = await (await fetch(`${base}/api/book/test?t=${encodeURIComponent(token)}&n=1`)).json();
+    assert.equal((await fetch(`${base}/api/book/app/me`)).status, 401);
+    assert.equal((await fetch(`${base}/api/book/app/me`, { headers: { 'X-Tg-Init-Data': 'ok:99' } })).status, 401);
+    const me = await (await fetch(`${base}/api/book/app/me`, { headers: H })).json();
+    assert.equal(me.name, 'Айгуль'); assert.equal(me.tests.length, 10);
+    assert.deepEqual(me.tests.map((t) => t.state), ['open', ...Array(9).fill('locked')]);
+    assert.equal((await post('/api/book/app/start', { n: 2 })).status, 403);
+    const a = await (await post('/api/book/app/start', { n: 1 })).json();
+    const b = await (await post('/api/book/app/start', { n: 1 })).json();
     assert.equal(a.questions.length, 10); assert.equal(new Set(a.questions.map((q) => q.text)).size, 10);
-    assert.notDeepEqual(a.questions.map((q) => q.text), b.questions.map((q) => q.text)); // каждый раз новый набор и порядок
+    assert.notDeepEqual(a.questions.map((q) => q.text), b.questions.map((q) => q.text));
     assert.ok(a.questions.every((q) => q.options.length === 5 && !('answer' in q)));
-    // правильные ответы находим по банку
-    const bank = getBank(1).questions; const byText = new Map(bank.map((q) => [q.text, q]));
+    const byText = new Map(getBank(1).questions.map((q) => [q.text, q]));
     const answers = a.questions.map((q, i) => (i < 9 ? q.options.indexOf(byText.get(q.text).answer) : (q.options.indexOf(byText.get(q.text).answer) + 1) % 5));
-    const res = await (await fetch(`${base}/api/book/test/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: token, attemptId: a.attemptId, answers }) })).json();
-    assert.equal(res.score, 9); assert.equal(res.passed, true); assert.equal(res.nextOpen, true); assert.equal(res.review.length, 10);
-    // тест 2 открылся и тоже даёт 10 случайных заданий из своего банка
-    const t2 = await (await fetch(`${base}/api/book/test?t=${encodeURIComponent(token)}&n=2`)).json();
-    assert.equal(t2.questions.length, 10); assert.equal(t2.test, 2);
-    assert.equal((await fetch(`${base}/api/book/test?t=${encodeURIComponent(token)}&n=3`)).status, 403);
+    const res = await (await post('/api/book/app/submit', { attemptId: a.attemptId, answers })).json();
+    assert.equal(res.score, 9); assert.equal(res.passed, true); assert.equal(res.nextOpen, false); assert.equal(res.needCode, true); assert.equal(res.codeLen, 6); assert.equal(res.review.length, 10);
+    // 8+ баллов недостаточно: нужен ещё код из пособия
+    assert.equal(res.cabinet.tests[0].state, 'passed'); assert.equal(res.cabinet.tests[1].state, 'locked');
+    assert.deepEqual({ ...res.cabinet.tests[1].step }, { prev: 1, scoreOk: true, codeOk: false, codeLen: 6, canEnterCode: true });
+    assert.equal((await post('/api/book/app/start', { n: 2 })).status, 403);
+    assert.equal((await post('/api/book/app/code', { n: 3, code: 'DBCDCA' })).status, 403); // тест 2 ещё закрыт
+    assert.equal((await post('/api/book/app/code', { n: 2, code: 'ABC' })).status, 400);
+    const bad = await post('/api/book/app/code', { n: 2, code: 'AAAAAA' }); assert.equal(bad.status, 400); assert.match((await bad.json()).error, /неверный/);
+    assert.equal(BOOK_KEYS[1], 'CBDDCB');
+    const okc = await (await post('/api/book/app/code', { n: 2, code: 'c-b d,д c б'.replace('д', 'D').replace('б', 'B') })).json(); // разделители и регистр не мешают
+    assert.equal(okc.ok, true); assert.equal(okc.opened, true); assert.equal(okc.cabinet.tests[1].state, 'open'); assert.equal(okc.cabinet.tests[2].state, 'locked');
+    const t2 = await (await post('/api/book/app/start', { n: 2 })).json(); assert.equal(t2.questions.length, 10); assert.equal(t2.test, 2);
+    assert.equal((await post('/api/book/app/start', { n: 3 })).status, 403);
     assert.equal(book['5'].results[1].best, 9);
-    // повторная отправка той же попытки не принимается
-    assert.equal((await fetch(`${base}/api/book/test/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: token, attemptId: a.attemptId, answers }) })).status, 400);
+    assert.equal((await post('/api/book/app/submit', { attemptId: a.attemptId, answers })).status, 400); // попытка одноразовая
+    assert.equal((await post('/api/book/app/submit', { attemptId: t2.attemptId, answers: [] }, { ...H, 'X-Tg-Init-Data': 'ok:99' })).status, 401);
+    // перебор кода ограничен: 5 неверных попыток, потом пауза
+    for (let i = 0; i < 5; i++) await post('/api/book/app/code', { n: 3, code: 'AAAAAA' });
+    assert.equal((await post('/api/book/app/code', { n: 3, code: 'BCCDBB' })).status, 429); // даже верный код не принимается во время паузы
   } finally { server.close(); }
 });

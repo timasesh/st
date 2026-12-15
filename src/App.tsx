@@ -2,7 +2,7 @@ import React, { lazy, Suspense, useState, useEffect } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import Landing from './landing/Landing';
-const BookTest = lazy(() => import('./components/BookTest'));
+const BookApp = lazy(() => import('./components/BookApp'));
 const QuizLinkPage = lazy(() => import('./components/QuizLinkPage'));
 const InteractivePlatform = lazy(() => import('./components/InteractivePlatform'));
 const Features = lazy(() => import('./components/Features'));
@@ -251,8 +251,8 @@ export default function App() {
   if (window.location.pathname === '/intensive' || window.location.pathname.startsWith('/intensive/')) {
     return withPageLoading(<IntensiveSignup />);
   }
-  if (window.location.pathname === '/book-test' || window.location.pathname === '/book-test/') {
-    return withPageLoading(<BookTest />);
+  if (window.location.pathname === '/book-app' || window.location.pathname === '/book-app/') {
+    return withPageLoading(<BookApp />);
   }
   if (window.location.pathname === '/career' || window.location.pathname === '/career/') {
     return withPageLoading(<CareerTest />);
