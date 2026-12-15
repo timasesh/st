@@ -1,4 +1,5 @@
 // STID (персональный цифровой код ученика) + привязка Telegram + бот (webhook) + вход в Mini App по подписи Telegram.
+import { createBookBot, BOOK_CODE } from './book-bot.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -29,7 +30,7 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
         raw = JSON.parse(await fs.readFile(storePath, 'utf8'));
       }
     } catch { /* пусто — создадим */ }
-    if (raw && typeof raw === 'object') store = { stids: raw.stids || {}, telegram: raw.telegram || {}, accountTg: raw.accountTg || {}, exited: raw.exited || {}, admins: raw.admins || {}, adminTeacherId: typeof raw.adminTeacherId === 'string' ? raw.adminTeacherId : '', adminCode: typeof raw.adminCode === 'string' ? raw.adminCode : '' };
+    if (raw && typeof raw === 'object') store = { stids: raw.stids || {}, telegram: raw.telegram || {}, accountTg: raw.accountTg || {}, exited: raw.exited || {}, admins: raw.admins || {}, adminTeacherId: typeof raw.adminTeacherId === 'string' ? raw.adminTeacherId : '', adminCode: typeof raw.adminCode === 'string' ? raw.adminCode : '', book: raw.book && typeof raw.book === 'object' ? raw.book : {} };
   }
   function save() {
     const snapshot = JSON.stringify(store);
@@ -113,9 +114,10 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
   let crmHooks = null;
   const say = async (chatId, text, extra = {}) => {
     const result = await tgCall('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
-    if (crmHooks && !store.admins[String(chatId)]) void Promise.resolve(crmHooks.outgoing(chatId, text)).catch((error) => console.warn('CRM telegram out:', error.message));
+    if (crmHooks && !store.admins[String(chatId)] && !store.book[String(chatId)]) void Promise.resolve(crmHooks.outgoing(chatId, text)).catch((error) => console.warn('CRM telegram out:', error.message));
     return result;
   };
+  const book = createBookBot({ tgCall, say, getBook: () => store.book, save, notifyAdmins: (text, withButton) => notifyAdmins(text, withButton), secret: webhookSecret || 'dev-book-secret', publicUrl });
   const sendPlain = async (chatId, text) => (await tgCall('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true })).message_id;
   const fileUrl = async (fileId) => `https://api.telegram.org/file/bot${token}/${(await tgCall('getFile', { file_id: fileId })).file_path}`;
   /* Аватар пользователя: последнее фото профиля (бот видит его, если пользователь не скрыл настройками приватности). */
@@ -185,6 +187,11 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
     await refreshAccounts();
     const linkedId = store.telegram[tgId];
     const linkedAccount = linkedId ? getAccounts().find((a) => a.id === linkedId && a.status !== 'withdrawn') : null;
+    /* Пособие «10 из 10»: код 6767, имя и тесты. Переписку с участниками в CRM не пишем. */
+    const isAdminTg = Boolean(store.admins[tgId]);
+    if (!isAdminTg && (book.isBookCode(text) || store.book[tgId])) {
+      if (await book.handleMessage(message, tgId, { linked: Boolean(linkedAccount) })) return;
+    }
     /* CRM: входящее сообщение попадает в Inbox. Коды (STID, код администратора) — секреты, их не сохраняем. */
     if (crmHooks && !store.admins[tgId]) {
       const withoutLabel = text.replace(/stid/ig, '');
@@ -296,10 +303,13 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
   }
 
   function register(app) {
+    book.registerRoutes(app);
     app.post('/api/telegram/webhook', (req, res) => {
       if (!token || req.get('x-telegram-bot-api-secret-token') !== webhookSecret) return res.sendStatus(403);
       res.sendStatus(200);
-      handleMessage(req.body?.message).catch((error) => console.error('Telegram handler:', error.message));
+      const update = req.body || {};
+      if (update.callback_query) book.handleCallback(update.callback_query).catch((error) => console.error('Book callback:', error.message));
+      else handleMessage(update.message).catch((error) => console.error('Telegram handler:', error.message));
     });
 
     app.post('/api/tg/auth', async (req, res) => {
@@ -326,6 +336,8 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
       if (teacher) setUserSessionCookie(res, teacher);
       return res.json({ ok: true, linked: true });
     });
+
+    app.get('/api/admin/book-results', requireAdmin, (_req, res) => res.json({ code: BOOK_CODE, participants: book.summary() }));
 
     app.get('/api/admin/telegram-admin', requireAdmin, (_req, res) => {
       res.json({ code: getAdminCode(), isDefault: !store.adminCode, admins: Object.entries(store.admins).map(([id, v]) => ({ id, name: v?.name || id, at: v?.at || '' })) });
@@ -359,7 +371,7 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
   async function setupWebhook() {
     if (!token) { console.log('Telegram: TELEGRAM_BOT_TOKEN не задан — бот выключен (STID работает, привязка через бота — нет).'); return; }
     try {
-      await tgCall('setWebhook', { url: `${publicUrl}/api/telegram/webhook`, secret_token: webhookSecret, allowed_updates: ['message'], drop_pending_updates: false });
+      await tgCall('setWebhook', { url: `${publicUrl}/api/telegram/webhook`, secret_token: webhookSecret, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false });
       await tgCall('setMyCommands', { commands: [{ command: 'start', description: 'Привязать аккаунт / открыть кабинет' }] });
       console.log(`Telegram: webhook установлен на ${publicUrl}/api/telegram/webhook`);
     } catch (error) { console.warn('Telegram setup failed:', error.message); }

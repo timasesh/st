@@ -2,9 +2,7 @@ import React, { lazy, Suspense, useState, useEffect } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import Landing from './landing/Landing';
-const Education = lazy(() => import('./landing/Education'));
-const EducationLogin = lazy(() => import('./landing/EducationAuth').then((m) => ({ default: m.EducationLogin })));
-const EducationRegister = lazy(() => import('./landing/EducationAuth').then((m) => ({ default: m.EducationRegister })));
+const BookTest = lazy(() => import('./components/BookTest'));
 const QuizLinkPage = lazy(() => import('./components/QuizLinkPage'));
 const InteractivePlatform = lazy(() => import('./components/InteractivePlatform'));
 const Features = lazy(() => import('./components/Features'));
@@ -253,14 +251,8 @@ export default function App() {
   if (window.location.pathname === '/intensive' || window.location.pathname.startsWith('/intensive/')) {
     return withPageLoading(<IntensiveSignup />);
   }
-  if (window.location.pathname === '/education/login' || window.location.pathname === '/education/login/') {
-    return withPageLoading(<EducationLogin />);
-  }
-  if (window.location.pathname === '/education/register' || window.location.pathname === '/education/register/') {
-    return withPageLoading(<EducationRegister />);
-  }
-  if (window.location.pathname === '/education' || window.location.pathname === '/education/') {
-    return withPageLoading(<Education />);
+  if (window.location.pathname === '/book-test' || window.location.pathname === '/book-test/') {
+    return withPageLoading(<BookTest />);
   }
   if (window.location.pathname === '/career' || window.location.pathname === '/career/') {
     return withPageLoading(<CareerTest />);

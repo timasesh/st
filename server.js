@@ -14,7 +14,6 @@ import { earnedStars, levelFor } from './src/shared/levels.js';
 import { isActiveTrial, activeTrialsInSlot } from './src/shared/trials.js';
 // Уровень считается на клиентах по earnedStars (баланс + потрачено на призы), см. src/shared/levels.js.
 const withEarned = (progress) => (progress ? { ...progress, earnedStars: earnedStars(progress) } : progress);
-import { createEducationAuth } from './server/education-auth.js';
 import { registerHomeworkRoutes } from './server/routes/homework.js';
 import { createTelegramIdentity } from './server/telegram-identity.js';
 import { createSchoolSprint } from './server/school-sprint.js';
@@ -3529,7 +3528,6 @@ const notifier = createTelegramNotifier({
 });
 const accountAccess = createAccountAccess({ getSupabase: () => supabase, dataDir, getAccounts: () => accounts, refreshAccounts, getUserSession, setUserSessionCookie, getSecret: () => sessionSecret, passwordsMatch });
 accountAccess.register(app);
-createEducationAuth({ getAccounts: () => accounts, refreshAccounts, writeAccounts, hashPassword, getSecret: () => sessionSecret, cleanLeadPhone, setUserSessionCookie, getUserSession, accountAccess, identity, isProduction }).register(app);
 createSkyQuestRecords({
   getSupabase: () => supabase, dataDir, getAccounts: () => accounts, refreshAccounts, getUserSession,
   getSecret: () => sessionSecret, readBalances: readSkyQuestProgress, recordScore: recordSkyQuestScore,
