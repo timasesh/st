@@ -9,7 +9,7 @@ import StarFlight from './StarFlight';
 import PortalSettings from './PortalSettings';
 import { ParentChildrenView } from './ParentPortalSections';
 import AdminDataCleanup from './AdminDataCleanup';
-import AdminPayments from './AdminPayments';
+import AdminPayments, { type PayHistory } from './AdminPayments';
 import { HoldLogo, TeacherLinkCard, fetchTeacherLink, openTeacherSession, unlinkTeacherOnServer, type TeacherLink } from './TeacherLink';
 import { isActiveTrial, activeTrialsInSlot } from '../shared/trials.js';
 import AdminTeacherPayroll from './AdminTeacherPayroll';
@@ -718,6 +718,7 @@ export function AdminDashboardPage() {
   const [newAdminPassword, setNewAdminPassword] = useState('');
   const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
   const [schedule, setSchedule] = useState<WeeklySchedule>({ lessons: [], targets: {} });
+  const [scheduleHistory, setScheduleHistory] = useState<PayHistory[]>([]);
   const [scheduleStudentId, setScheduleStudentId] = useState('');
   const [scheduleSlot, setScheduleSlot] = useState<{ day: number; hour: number } | null>(null);
   const [scheduleTitle, setScheduleTitle] = useState('');
@@ -760,6 +761,7 @@ export function AdminDashboardPage() {
     const result = await readApiResponse(response);
     if (!response.ok) throw new Error(result.error || 'Не удалось загрузить расписание.');
     setSchedule({ lessons: Array.isArray(result.lessons) ? result.lessons : [], targets: result.targets || {} });
+    setScheduleHistory(Array.isArray(result.history) ? result.history : []);
   };
 
   const loadTrialLessons = async () => {
@@ -1034,6 +1036,7 @@ export function AdminDashboardPage() {
       const result = await readApiResponse(response);
       if (!response.ok) throw new Error(result.error || 'Не удалось сохранить расписание.');
       setSchedule({ lessons: result.lessons, targets: result.targets || {} });
+      setScheduleHistory(Array.isArray(result.history) ? result.history : []);
       setSuccess('Расписание сохранено.');
     } catch (reason) {
       setError(getFriendlyError(reason, 'Не удалось сохранить расписание.'));
@@ -1202,7 +1205,7 @@ export function AdminDashboardPage() {
               {historyLoading ? <p className="py-12 text-center text-sm text-muted">Загружаем историю…</p> : historyEntries.length ? <div className="overflow-x-auto rounded-xl border border-border"><table className="w-full min-w-[620px] border-collapse text-left text-sm"><thead className="bg-primary-light text-xs uppercase tracking-wide text-muted"><tr><th className="px-4 py-3">Дата и время</th><th className="px-4 py-3">Администратор</th><th className="px-4 py-3">Действие</th><th className="px-4 py-3">Подробности</th></tr></thead><tbody>{historyEntries.map((entry) => <tr key={entry.id} className="border-t border-border"><td className="whitespace-nowrap px-4 py-3 text-muted">{new Date(entry.at).toLocaleString('ru-KZ', { timeZone: 'Asia/Qyzylorda' })}</td><td className="px-4 py-3 font-bold">{entry.actor}</td><td className="px-4 py-3">{entry.action}</td><td className="px-4 py-3 text-muted">{entry.details || '—'}</td></tr>)}</tbody></table></div> : <div className="rounded-xl border border-dashed border-border px-4 py-14 text-center"><History className="mx-auto mb-3 h-8 w-8 text-muted" /><p className="font-bold">Действий пока нет</p><p className="mt-1 text-sm text-muted">Новые действия панели появятся здесь.</p></div>}
             </section>
           ) : activeView === 'payments' ? (
-            <AdminPayments students={accounts.filter((account) => account.role === 'student' && account.status !== 'withdrawn')} lessons={schedule.lessons} teachersCount={accounts.filter((account) => account.role === 'teacher').length} />
+            <AdminPayments students={accounts.filter((account) => account.role === 'student' && account.status !== 'withdrawn')} lessons={schedule.lessons} history={scheduleHistory} teachersCount={accounts.filter((account) => account.role === 'teacher').length} />
           ) : activeView === 'schedule' ? (
             <section className="admin-card rounded-2xl border border-border bg-white p-4 shadow-sm sm:p-6">
               <div className="mb-5 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">

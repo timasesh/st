@@ -14,6 +14,7 @@ import { earnedStars, levelFor } from './src/shared/levels.js';
 import { isActiveTrial, activeTrialsInSlot } from './src/shared/trials.js';
 // Уровень считается на клиентах по earnedStars (баланс + потрачено на призы), см. src/shared/levels.js.
 const withEarned = (progress) => (progress ? { ...progress, earnedStars: earnedStars(progress) } : progress);
+import { createEducationAuth } from './server/education-auth.js';
 import { registerHomeworkRoutes } from './server/routes/homework.js';
 import { createTelegramIdentity } from './server/telegram-identity.js';
 import { createSchoolSprint } from './server/school-sprint.js';
@@ -1230,7 +1231,8 @@ app.put('/api/admin/schedule', requireAdmin, async (req, res) => {
   const cleaned = [];
   const occupied = new Set();
   const trialLessons = await readTrialLessons();
-  const prevLessons = new Map(((await readWeeklyScheduleData()).lessons || []).map((l) => [l.id, l]));
+  const prevData = await readWeeklyScheduleData();
+  const prevLessons = new Map((prevData.lessons || []).map((l) => [l.id, l]));
   for (const lesson of lessons) {
     if (!lesson || typeof lesson.id !== 'string' || typeof lesson.teacherId !== 'string'
       || !Number.isInteger(lesson.day) || lesson.day < 0 || lesson.day > 6
@@ -1269,7 +1271,16 @@ app.put('/api/admin/schedule', requireAdmin, async (req, res) => {
     }
     targets[studentId] = count;
   }
-  const scheduleData = { lessons: cleaned, targets };
+  /* history: слоты, которые убрали или перенесли, остаются с датой окончания, чтобы смена плана не пересчитывала уже проведённые занятия */
+  const nowIso = new Date().toISOString();
+  const history = Array.isArray(prevData.history) ? [...prevData.history] : [];
+  const keptSlot = new Set(cleaned.filter((l) => l.studentId).map((l) => `${l.id}|${l.studentId}|${l.day}|${l.hour}`));
+  for (const old of prevData.lessons || []) {
+    if (!old.studentId || old.kind === 'block') continue;
+    if (keptSlot.has(`${old.id}|${old.studentId}|${old.day}|${old.hour}`)) continue;
+    history.push({ studentId: old.studentId, day: old.day, hour: old.hour, ...(old.since ? { since: old.since } : {}), until: nowIso });
+  }
+  const scheduleData = { lessons: cleaned, targets, history: history.slice(-3000) };
   if (supabase) {
     const result = await supabase.from('app_settings').upsert({ key: 'weekly_schedule', value: JSON.stringify(scheduleData) });
     if (result.error) return res.status(500).json({ error: `Не удалось сохранить расписание: ${result.error.message}` });
@@ -3518,6 +3529,7 @@ const notifier = createTelegramNotifier({
 });
 const accountAccess = createAccountAccess({ getSupabase: () => supabase, dataDir, getAccounts: () => accounts, refreshAccounts, getUserSession, setUserSessionCookie, getSecret: () => sessionSecret, passwordsMatch });
 accountAccess.register(app);
+createEducationAuth({ getAccounts: () => accounts, refreshAccounts, writeAccounts, hashPassword, getSecret: () => sessionSecret, cleanLeadPhone, setUserSessionCookie, getUserSession, accountAccess, identity, isProduction }).register(app);
 createSkyQuestRecords({
   getSupabase: () => supabase, dataDir, getAccounts: () => accounts, refreshAccounts, getUserSession,
   getSecret: () => sessionSecret, readBalances: readSkyQuestProgress, recordScore: recordSkyQuestScore,

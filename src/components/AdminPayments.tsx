@@ -3,7 +3,9 @@ import ProfitHistoryModal from './ProfitHistoryModal';
 import { AlertTriangle, BarChart3, CalendarDays, CircleDollarSign, Gauge, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
 
 export type PayStudent = { id: string; firstName: string; lastName: string; studentClass?: string; status?: 'active' | 'withdrawn'; teacher?: { firstName: string; lastName: string } | null };
-export type PayLesson = { id: string; kind?: 'block'; studentId?: string; teacherId: string; day: number; hour: number };
+export type PayLesson = { id: string; kind?: 'block'; studentId?: string; teacherId: string; day: number; hour: number; since?: string };
+/** Убранный или перенесённый слот расписания: нужен, чтобы смена плана не меняла уже проведённые занятия. */
+export type PayHistory = { studentId: string; day: number; hour: number; since?: string; until: string };
 type Payment = { id: string; studentId: string; lessons: number; amount: number; perLesson: number; paidAt: string; note: string; createdAt: string };
 type Field = 'lessons' | 'amount' | 'per';
 type Level = 'over' | 'soon' | 'ok' | 'none' | 'noschedule';
@@ -32,12 +34,18 @@ function nowInAlmaty() {
 
 type Slots = number[][]; // slots[weekday] = часы начала занятий
 
-/** Сколько занятий по недельному расписанию уже закончилось с даты `from` (включительно) до сейчас. */
-function countHeld(slots: Slots, from: string, today: string, hourNow: number) {
+type Span = { day: number; hour: number; from: number | null; to: number | null }; // from/to — «местное» время Алматы в мс (UTC+5), границы включая/исключая
+const localMs = (iso?: string) => (iso ? Date.parse(iso) + 5 * 3600000 : null);
+const spanOf = (item: { day: number; hour: number; since?: string; until?: string }): Span => ({ day: item.day, hour: item.hour, from: localMs(item.since), to: localMs(item.until) });
+const spanActive = (span: Span, dayMs: number) => { const start = dayMs + span.hour * 3600000; return (span.from === null || start >= span.from) && (span.to === null || start < span.to); };
+
+/** Сколько занятий уже закончилось с даты `from` до сейчас; каждое считается по расписанию, действовавшему в тот момент (а не по текущему). */
+function countHeld(spans: Span[], from: string, today: string, hourNow: number) {
   const start = parseDay(from); const end = parseDay(today);
   let held = 0;
   for (let ms = start; ms <= end; ms += DAY_MS) {
-    for (const hour of slots[weekdayOf(ms)]) if (ms < end || hour + 1 <= hourNow) held += 1;
+    const wd = weekdayOf(ms);
+    for (const span of spans) if (span.day === wd && spanActive(span, ms) && (ms < end || span.hour + 1 <= hourNow)) held += 1;
   }
   return held;
 }
@@ -91,7 +99,7 @@ const LEVEL_UI: Record<Level, { label: string; badge: string; bar: string; row: 
 
 async function readJson(response: Response) { try { return await response.json(); } catch { return {}; } }
 
-export default function AdminPayments({ students, lessons, teachersCount }: { students: PayStudent[]; lessons: PayLesson[]; teachersCount: number }) {
+export default function AdminPayments({ students, lessons, history = [], teachersCount }: { students: PayStudent[]; lessons: PayLesson[]; history?: PayHistory[]; teachersCount: number }) {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -177,6 +185,7 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
     const used = new Map<string, number>(); // оплата → сколько занятий из неё уже проведено (по очереди)
     const rows = students.map((student) => {
       const slots = slotsOf(byStudent.get(student.id) || []);
+      const spans: Span[] = [...(byStudent.get(student.id) || []).map(spanOf), ...history.filter((item) => item.studentId === student.id).map(spanOf)];
       const perWeek = slots.reduce((sum, list) => sum + list.length, 0);
       const list = [...(payByStudent.get(student.id) || [])].sort((a, b) => a.paidAt.localeCompare(b.paidAt) || a.createdAt.localeCompare(b.createdAt));
       const paid = list.reduce((sum, payment) => sum + payment.lessons, 0);
@@ -184,10 +193,10 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
       const cancelled = list.length ? (cancels[student.id] || []).filter((entry) => {
         if (entry.date < list[0].paidAt || entry.date > now.today) return false;
         const hour = Number(entry.time.slice(0, 2));
-        if (!slots[weekdayOf(parseDay(entry.date))].includes(hour)) return false;
+        if (!spans.some((span) => span.day === weekdayOf(parseDay(entry.date)) && span.hour === hour && spanActive(span, parseDay(entry.date)))) return false;
         return entry.date < now.today || hour + 1 <= now.hour;
       }).length : 0;
-      const auto = list.length ? Math.max(0, countHeld(slots, list[0].paidAt, now.today, now.hour) - cancelled) : 0;
+      const auto = list.length ? Math.max(0, countHeld(spans, list[0].paidAt, now.today, now.hour) - cancelled) : 0;
       const delta = adjust[student.id] || 0;
       const held = list.length ? Math.max(0, auto + delta) : 0;
       const remaining = paid - held;
@@ -246,7 +255,7 @@ export default function AdminPayments({ students, lessons, teachersCount }: { st
       monthLabel: `${MONTHS[monthDate.getUTCMonth()]} ${monthDate.getUTCFullYear()}`,
       due: rows.filter((row) => row.level === 'over' || row.level === 'soon').length,
     };
-  }, [students, lessons, payments, teachersCount, tick, adjust, cancels]);
+  }, [students, lessons, history, payments, teachersCount, tick, adjust, cancels]);
 
   const studentName = (id: string) => { const student = students.find((item) => item.id === id); return student ? `${student.firstName} ${student.lastName}` : 'Ученик удалён или выбыл'; };
   const sortedStudents = useMemo(() => [...students].sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, 'ru')), [students]);
