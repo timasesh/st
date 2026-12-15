@@ -177,6 +177,7 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
   }
   function registerFail(tgId) { failsByTg.set(tgId, [...(failsByTg.get(tgId) || []), Date.now()]); globalFails.push(Date.now()); }
 
+  const RESET_CODE = process.env.BOT_RESET_CODE || '612838712876'; /* секретный код полного сброса авторизации */
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   async function handleMessage(message) {
@@ -187,6 +188,18 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
     await refreshAccounts();
     const linkedId = store.telegram[tgId];
     const linkedAccount = linkedId ? getAccounts().find((a) => a.id === linkedId && a.status !== 'withdrawn') : null;
+    /* Секретный код полного сброса: удаляет в этом Telegram всё — привязку аккаунта ученика, доступ администратора и участника пособия (имя, результаты, коды).
+       Сообщение с кодом удаляется из чата, в CRM не попадает, ответ в CRM не пишется. */
+    if (text.replace(/[\s-]/g, '') === RESET_CODE) {
+      if (linkedId) { delete store.accountTg[linkedId]; }
+      delete store.telegram[tgId]; delete store.admins[tgId]; delete store.book[tgId];
+      store.exited[tgId] = true; failsByTg.delete(tgId);
+      await save();
+      try { await tgCall('deleteMessage', { chat_id: chatId, message_id: message.message_id }); } catch { /* не критично */ }
+      try { await tgCall('setChatMenuButton', { chat_id: chatId, menu_button: { type: 'default' } }); } catch { /* не критично */ }
+      try { await tgCall('sendMessage', { chat_id: chatId, text: 'Готово: вся информация об авторизации в этом Telegram удалена (аккаунт ученика, доступ администратора, кабинет пособия). Чтобы начать заново, отправьте нужный код.', reply_markup: { remove_keyboard: true } }); } catch (error) { console.warn(error.message); }
+      return;
+    }
     /* Пособие «10 из 10»: код 6767, имя и тесты. Переписку с участниками в CRM не пишем. */
     const isAdminTg = Boolean(store.admins[tgId]);
     if (book.isBookCode(text) || (store.book[tgId] && (!isAdminTg || store.book[tgId].awaitingName))) {
