@@ -4,7 +4,7 @@ import '../landing/landing.css';
 
 /* Кабинет участника пособия «10 из 10: Математическая грамотность» — Telegram Mini App (/book-app).
    Вход по подписи Telegram (initData), тесты проходятся внутри Telegram: каждый раз 10 случайных заданий из банка темы. */
-type Step = { prev: number; scoreOk: boolean; codeOk: boolean; codeLen: number; canEnterCode: boolean };
+type Step = { prev: number | null; scoreOk: boolean; codeOk: boolean; codeLen: number; canEnterCode: boolean };
 type TestInfo = { n: number; title: string; short: string; state: 'open' | 'passed' | 'locked' | 'soon'; best: number; attempts: number; last: number | null; step: Step | null };
 type Cabinet = { name: string; passScore: number; size: number; tests: TestInfo[] };
 type Question = { text: string; options: string[]; figure?: string };
@@ -137,7 +137,7 @@ export default function BookApp() {
           <div className="text-6xl font-extrabold text-[#2563EB]" style={FONT_HEAD}>{result.score}<span className="text-2xl text-[#64748B]"> / {run.questions.length}</span></div>
           <p className="mt-3 text-lg font-extrabold text-[#172554]" style={FONT_HEAD}>{result.passed ? (result.nextOpen ? 'Отлично! Следующий тест открыт 🎉' : result.needCode ? 'Отлично! Осталось ввести код 🔑' : 'Отлично! 🎉') : `Нужно ${run.passScore} из 10, чтобы открыть следующий тест`}</p>
           <p className="mt-1 text-sm text-[#64748B]">Лучший результат: {result.best} из 10</p>
-          {result.needCode && <p className="mt-3 rounded-2xl bg-[#EFF6FF] px-3 py-2 text-sm font-semibold text-[#172554]">Чтобы открыть тест {run.test + 1}, введите в кабинете код из пособия: буквы ответов к заданиям «Тренируемся» темы {run.test}.</p>}
+          {result.needCode && <p className="mt-3 rounded-2xl bg-[#EFF6FF] px-3 py-2 text-sm font-semibold text-[#172554]">Чтобы открыть тест {run.test + 1}, введите в кабинете код темы {run.test + 1}: буквы верных ответов к заданиям «Тренируемся» этой темы.</p>}
           <div className="mt-5 grid gap-3">
             <button type="button" onClick={goHome} className="lp-btn lp-btn-primary w-full">В кабинет</button>
             <button type="button" onClick={() => start(run.test)} disabled={busy} className="lp-btn lp-btn-ghost w-full"><RotateCcw className="h-5 w-5" /> Ещё раз (новые задания)</button>
@@ -239,14 +239,14 @@ export default function BookApp() {
                   {t.state === 'locked' && t.step && !t.step.canEnterCode && <div className="mt-1 text-sm text-[#64748B]">Сначала откройте тест {t.n - 1}</div>}
                   {t.state === 'locked' && t.step?.canEnterCode && (
                     <div className="mt-2 grid gap-1.5 text-sm">
-                      <div className="flex items-center gap-2"><span className="flex h-5 w-5 items-center justify-center rounded-full text-white" style={{ background: t.step.scoreOk ? '#16A34A' : '#CBD5E1' }}>{t.step.scoreOk ? <Check className="h-3.5 w-3.5" /> : null}</span><span className={t.step.scoreOk ? 'text-[#166534]' : 'text-[#1E3A5F]'}>Тест {t.step.prev}: {cab.passScore}+ из 10</span></div>
-                      <div className="flex items-center gap-2"><span className="flex h-5 w-5 items-center justify-center rounded-full text-white" style={{ background: t.step.codeOk ? '#16A34A' : '#CBD5E1' }}>{t.step.codeOk ? <Check className="h-3.5 w-3.5" /> : null}</span><span className={t.step.codeOk ? 'text-[#166534]' : 'text-[#1E3A5F]'}>Код из пособия (тема {t.step.prev})</span></div>
+                      <div className="flex items-center gap-2"><span className="flex h-5 w-5 items-center justify-center rounded-full text-white" style={{ background: t.step.codeOk ? '#16A34A' : '#CBD5E1' }}>{t.step.codeOk ? <Check className="h-3.5 w-3.5" /> : null}</span><span className={t.step.codeOk ? 'text-[#166534]' : 'text-[#1E3A5F]'}>Код из пособия (тема {t.n})</span></div>
+                      {t.step.prev && <div className="flex items-center gap-2"><span className="flex h-5 w-5 items-center justify-center rounded-full text-white" style={{ background: t.step.scoreOk ? '#16A34A' : '#CBD5E1' }}>{t.step.scoreOk ? <Check className="h-3.5 w-3.5" /> : null}</span><span className={t.step.scoreOk ? 'text-[#166534]' : 'text-[#1E3A5F]'}>Тест {t.step.prev}: {cab.passScore}+ из 10</span></div>}
                     </div>
                   )}
                   {t.state === 'soon' && <div className="mt-1 text-sm text-[#64748B]">Скоро</div>}
                 </div>
               </div>
-              {t.state === 'locked' && t.step?.canEnterCode && !t.step.codeOk && <CodeEntry len={t.step.codeLen} topic={t.step.prev} onSubmit={(c) => sendCode(t.n, c)} onHaptic={() => tg?.HapticFeedback?.impactOccurred('light')} />}
+              {t.state === 'locked' && t.step?.canEnterCode && !t.step.codeOk && <CodeEntry len={t.step.codeLen} topic={t.n} onSubmit={(c) => sendCode(t.n, c)} onHaptic={() => tg?.HapticFeedback?.impactOccurred('light')} />}
               {open && <button type="button" disabled={busy} onClick={() => start(t.n)} className={`lp-btn mt-4 w-full ${passed ? 'lp-btn-ghost' : 'lp-btn-primary'}`}>{passed ? 'Пройти ещё раз' : t.attempts ? 'Пройти снова' : 'Начать тест'} <ChevronRight className="h-5 w-5" /></button>}
             </div>
           );

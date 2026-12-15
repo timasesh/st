@@ -1,7 +1,7 @@
 // Пособие «10 из 10: Математическая грамотность». Код 6767 или 676767 (QR в книге ведёт в бота: t.me/<бот>?start=6767).
-// Бот просит имя и после этого даёт кнопку «Перейти в кабинет». Кабинет и тесты работают внутри Telegram (Mini App, /book-app):
+// Бот просит имя и после этого даёт кнопку «Перейти в кабинет». Тест N открывается кодом из пособия (буквы верных ответов к заданиям «Тренируемся» темы N); тест 2 и дальше ещё и при 8+ из 10 в предыдущем. Кабинет и тесты работают внутри Telegram (Mini App, /book-app):
 // вход по подписи Telegram (initData), каждый тест это 10 случайных заданий из банка темы, порядок заданий и вариантов случайный.
-// Следующий тест открывается, когда в предыдущем набрано 8+ из 10 И введён код из пособия (буквы верных ответов к заданиям «Тренируемся» той темы). Участники никак не связаны с аккаунтами учеников, учителей и админов.
+// Тест N открывается, когда введён код темы N и (для N ≥ 2) в тесте N−1 набрано 8+ из 10. Участники никак не связаны с аккаунтами учеников, учителей и админов.
 import crypto from 'node:crypto';
 import { BOOK_TOPICS, BOOK_KEYS, TEST_SIZE, getBank } from './book-tests.js';
 
@@ -24,7 +24,7 @@ export function createBookBot({ tgCall, say, getBook, save, notifyAdmins, public
   const hasBank = (n) => Boolean(getBank(n));
   const scoreOk = (p, n) => (p.results?.[n]?.best || 0) >= PASS_SCORE;
   const codeOk = (p, n) => Boolean(p.keys?.[n]);
-  const isOpen = (p, n) => hasBank(n) && (n === 1 || (scoreOk(p, n - 1) && codeOk(p, n - 1)));
+  const isOpen = (p, n) => hasBank(n) && codeOk(p, n) && (n === 1 || scoreOk(p, n - 1));
   const tries = new Map(); // tgId -> [время неверной попытки]
   const setMenu = (chatId) => Promise.resolve(tgCall('setChatMenuButton', { chat_id: chatId, menu_button: { type: 'web_app', text: 'Кабинет', web_app: { url: cabinetUrl } } })).catch(() => {});
   const cabinet = (chatId, text) => say(chatId, text, { reply_markup: cabinetMarkup });
@@ -44,7 +44,7 @@ export function createBookBot({ tgCall, say, getBook, save, notifyAdmins, public
       const name = text.replace(/\s+/g, ' ').slice(0, 40);
       if (name.length < 2 || name.startsWith('/')) { await say(chatId, 'Напишите, пожалуйста, ваше имя (не меньше двух букв).'); return true; }
       p.name = name; p.awaitingName = false; await save();
-      await cabinet(chatId, `Приятно познакомиться, <b>${esc(name)}</b>! ✅\n\nВаш кабинет готов. Сейчас открыт первый тест, следующие откроются, когда вы наберёте ${PASS_SCORE} из 10 и больше.`);
+      await cabinet(chatId, `Приятно познакомиться, <b>${esc(name)}</b>! ✅\n\nВаш кабинет готов. Чтобы открыть тест 1, введите в кабинете код: буквы верных ответов к заданиям «Тренируемся» темы 1 в пособии. Следующие тесты открываются так же (код темы) и после ${PASS_SCORE} из 10 в предыдущем.`);
       void setMenu(chatId);
       void Promise.resolve(notifyAdmins?.(`📘 <b>Пособие: новый участник</b> ${esc(name)}`, false)).catch(() => {});
       return true;
@@ -65,7 +65,8 @@ export function createBookBot({ tgCall, say, getBook, save, notifyAdmins, public
     const tests = BOOK_TOPICS.map((t, i) => {
       const n = i + 1; const r = p.results?.[n]; const best = r?.best || 0;
       const state = !hasBank(n) ? 'soon' : !isOpen(p, n) ? 'locked' : best >= PASS_SCORE ? 'passed' : 'open';
-      const step = n > 1 ? { prev: n - 1, scoreOk: scoreOk(p, n - 1), codeOk: codeOk(p, n - 1), codeLen: BOOK_KEYS[n - 1].length, canEnterCode: isOpen(p, n - 1) } : null;
+      /* условия открытия теста n: код темы n (всегда) и 8+ в тесте n−1 (с теста 2) */
+      const step = { prev: n > 1 ? n - 1 : null, scoreOk: n > 1 ? scoreOk(p, n - 1) : true, codeOk: codeOk(p, n), codeLen: BOOK_KEYS[n].length, canEnterCode: n === 1 || isOpen(p, n - 1) };
       return { n, title: t.title, short: t.short, state, best, attempts: r?.attempts || 0, last: r?.last ?? null, step };
     });
     return { name: p.name, passScore: PASS_SCORE, size: TEST_SIZE, tests };
@@ -100,18 +101,18 @@ export function createBookBot({ tgCall, say, getBook, save, notifyAdmins, public
       try {
         const a = auth(req); if (!a) return noAuth(res);
         const n = Number(req.body?.n) || 0;
-        if (n < 2 || !BOOK_TOPICS[n - 1] || !hasBank(n)) return res.status(404).json({ error: 'Такого теста нет.' });
-        if (!isOpen(a.p, n - 1)) return res.status(403).json({ error: `Сначала откройте тест ${n - 1}.` });
-        if (codeOk(a.p, n - 1)) return res.json({ ok: true, cabinet: cabinetData(a.p) });
+        if (!BOOK_TOPICS[n - 1] || !hasBank(n)) return res.status(404).json({ error: 'Такого теста нет.' });
+        if (n > 1 && !isOpen(a.p, n - 1)) return res.status(403).json({ error: `Сначала откройте тест ${n - 1}.` });
+        if (codeOk(a.p, n)) return res.json({ ok: true, cabinet: cabinetData(a.p) });
         const now = Date.now(); const recent = (tries.get(a.tgId) || []).filter((t) => now - t < CODE_WINDOW);
         if (recent.length >= CODE_TRIES) { const wait = Math.ceil((CODE_WINDOW - (now - recent[0])) / 60000); return res.status(429).json({ error: `Слишком много неверных попыток. Попробуйте через ${wait} мин.` }); }
         const code = normalizeCode(req.body?.code);
-        if (code.length !== BOOK_KEYS[n - 1].length) return res.status(400).json({ error: `В коде ${BOOK_KEYS[n - 1].length} букв: ответы на задания по порядку.` });
-        if (code !== BOOK_KEYS[n - 1]) { recent.push(now); tries.set(a.tgId, recent); return res.status(400).json({ error: `Код неверный. Осталось попыток: ${Math.max(0, CODE_TRIES - recent.length)}. Проверьте ответы к заданиям «Тренируемся» темы ${n - 1}.` }); }
+        if (code.length !== BOOK_KEYS[n].length) return res.status(400).json({ error: `В коде ${BOOK_KEYS[n].length} ${BOOK_KEYS[n].length === 6 ? 'букв' : 'буквы'}: ответы на задания по порядку.` });
+        if (code !== BOOK_KEYS[n]) { recent.push(now); tries.set(a.tgId, recent); return res.status(400).json({ error: `Код неверный. Осталось попыток: ${Math.max(0, CODE_TRIES - recent.length)}. Проверьте ответы к заданиям «Тренируемся» темы ${n}.` }); }
         tries.delete(a.tgId);
-        (a.p.keys ||= {})[n - 1] = true; await save();
-        const unlocked = scoreOk(a.p, n - 1);
-        void Promise.resolve(notifyAdmins?.(`📘 <b>Пособие: ${esc(a.p.name)}</b>: код темы ${n - 1} введён${unlocked ? `, тест ${n} открыт` : ''}`, false)).catch(() => {});
+        (a.p.keys ||= {})[n] = true; await save();
+        const unlocked = isOpen(a.p, n);
+        void Promise.resolve(notifyAdmins?.(`📘 <b>Пособие: ${esc(a.p.name)}</b>: код темы ${n} введён${unlocked ? `, тест ${n} открыт` : ''}`, false)).catch(() => {});
         return res.json({ ok: true, opened: unlocked, cabinet: cabinetData(a.p) });
       } catch (error) { console.error('Book code:', error); return res.status(500).json({ error: 'Не удалось проверить код. Попробуйте ещё раз.' }); }
     });
@@ -121,7 +122,7 @@ export function createBookBot({ tgCall, say, getBook, save, notifyAdmins, public
       const a = auth(req); if (!a) return noAuth(res);
       const n = Number(req.body?.n) || 0;
       if (!BOOK_TOPICS[n - 1] || !hasBank(n)) return res.status(404).json({ error: 'Такого теста нет.' });
-      if (!isOpen(a.p, n)) return res.status(403).json({ error: `Тест ${n} откроется, когда в тесте ${n - 1} будет ${PASS_SCORE} из 10 и больше и вы введёте код из пособия.` });
+      if (!isOpen(a.p, n)) return res.status(403).json({ error: `Тест ${n} откроется после кода темы ${n} из пособия${n > 1 ? ` и ${PASS_SCORE}+ из 10 в тесте ${n - 1}` : ''}.` });
       const { attemptId, questions } = newAttempt(a.tgId, n);
       return res.json({ test: n, title: BOOK_TOPICS[n - 1].title, passScore: PASS_SCORE, attemptId, questions });
     });
@@ -141,10 +142,10 @@ export function createBookBot({ tgCall, say, getBook, save, notifyAdmins, public
         p.results[attempt.test] = { best: Math.max(prev.best, score), attempts: prev.attempts + 1, last: score, at: new Date().toISOString() };
         await save();
         const passed = score >= PASS_SCORE; const hasNext = attempt.test < BOOK_TOPICS.length && hasBank(attempt.test + 1);
-        const nextOpen = passed && hasNext && isOpen(p, attempt.test + 1); const needCode = passed && hasNext && !codeOk(p, attempt.test);
-        void Promise.resolve(cabinet(Number(tgId), `Тест ${attempt.test}: <b>${score} из 10</b>. ${passed ? (nextOpen ? `🎉 Отлично! Тест ${attempt.test + 1} открыт.` : needCode ? `🎉 Отлично! Чтобы открыть тест ${attempt.test + 1}, введите в кабинете код из пособия: ответы на задания «Тренируемся» темы ${attempt.test}.` : '🎉 Отлично!') : `Чтобы открыть следующий тест, нужно набрать ${PASS_SCORE} из 10 и больше. Повторите тему и попробуйте ещё раз.`}`)).catch(() => {});
+        const nextOpen = passed && hasNext && isOpen(p, attempt.test + 1); const needCode = passed && hasNext && !codeOk(p, attempt.test + 1);
+        void Promise.resolve(cabinet(Number(tgId), `Тест ${attempt.test}: <b>${score} из 10</b>. ${passed ? (nextOpen ? `🎉 Отлично! Тест ${attempt.test + 1} открыт.` : needCode ? `🎉 Отлично! Чтобы открыть тест ${attempt.test + 1}, введите в кабинете код темы ${attempt.test + 1}: ответы на задания «Тренируемся» этой темы в пособии.` : '🎉 Отлично!') : `Чтобы открыть следующий тест, нужно набрать ${PASS_SCORE} из 10 и больше. Повторите тему и попробуйте ещё раз.`}`)).catch(() => {});
         void Promise.resolve(notifyAdmins?.(`📘 <b>Пособие: ${esc(p.name)}</b>: тест ${attempt.test}, ${score}/10`, false)).catch(() => {});
-        return res.json({ score, passed, nextOpen, needCode, codeLen: BOOK_KEYS[attempt.test]?.length || 0, best: p.results[attempt.test].best, review, cabinet: cabinetData(p) });
+        return res.json({ score, passed, nextOpen, needCode, codeLen: BOOK_KEYS[attempt.test + 1]?.length || 0, best: p.results[attempt.test].best, review, cabinet: cabinetData(p) });
       } catch (error) { console.error('Book submit:', error); return res.status(500).json({ error: 'Не удалось сохранить результат. Попробуйте ещё раз.' }); }
     });
   }
