@@ -1,5 +1,6 @@
 // STID (персональный цифровой код ученика) + привязка Telegram + бот (webhook) + вход в Mini App по подписи Telegram.
 import { createBookBot, BOOK_CODE } from './book-bot.js';
+import { createBookShop } from './book-shop.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +14,7 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
   const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET || (token ? crypto.createHash('sha256').update(`${token}:study-task-webhook`).digest('hex').slice(0, 40) : '');
   const storePath = path.join(dataDir, 'identity-links.json');
   const STORE_KEY = 'identity_links';
-  let store = { stids: {}, telegram: {}, accountTg: {}, exited: {}, admins: {}, adminCode: '', adminTeacherId: '' };
+  let store = { stids: {}, telegram: {}, accountTg: {}, exited: {}, admins: {}, adminCode: '', adminTeacherId: '', book: {}, shop: { orders: {} } };
   const DEFAULT_ADMIN_CODE = process.env.ADMIN_TG_CODE || '6564563';
   const getAdminCode = () => store.adminCode || DEFAULT_ADMIN_CODE;
   let saveChain = Promise.resolve();
@@ -30,7 +31,7 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
         raw = JSON.parse(await fs.readFile(storePath, 'utf8'));
       }
     } catch { /* пусто — создадим */ }
-    if (raw && typeof raw === 'object') store = { stids: raw.stids || {}, telegram: raw.telegram || {}, accountTg: raw.accountTg || {}, exited: raw.exited || {}, admins: raw.admins || {}, adminTeacherId: typeof raw.adminTeacherId === 'string' ? raw.adminTeacherId : '', adminCode: typeof raw.adminCode === 'string' ? raw.adminCode : '', book: raw.book && typeof raw.book === 'object' ? raw.book : {} };
+    if (raw && typeof raw === 'object') store = { stids: raw.stids || {}, telegram: raw.telegram || {}, accountTg: raw.accountTg || {}, exited: raw.exited || {}, admins: raw.admins || {}, adminTeacherId: typeof raw.adminTeacherId === 'string' ? raw.adminTeacherId : '', adminCode: typeof raw.adminCode === 'string' ? raw.adminCode : '', book: raw.book && typeof raw.book === 'object' ? raw.book : {}, shop: raw.shop && typeof raw.shop === 'object' ? { orders: {}, ...raw.shop } : { orders: {} } };
   }
   function save() {
     const snapshot = JSON.stringify(store);
@@ -106,6 +107,16 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
     if (!data.ok) throw new Error(`Telegram ${method}: ${data.description || response.status}`);
     return data.result;
   }
+  /* отправка файла (multipart): возвращает result Telegram */
+  async function tgUpload(method, fields, fileField, blob, filename) {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.append(k, String(v));
+    form.append(fileField, blob, filename);
+    const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', body: form });
+    const data = await response.json().catch(() => ({}));
+    if (!data.ok) throw new Error(`Telegram ${method}: ${data.description || response.status}`);
+    return data.result;
+  }
   const webAppUrl = `${publicUrl}/tg`;
   const openButton = (text = 'Открыть кабинет') => ({ inline_keyboard: [[{ text, web_app: { url: webAppUrl } }]] });
   const adminWebAppUrl = `${publicUrl}/tg/admin`;
@@ -118,6 +129,7 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
     return result;
   };
   const book = createBookBot({ tgCall, say, getBook: () => store.book, save, notifyAdmins: (text, withButton) => notifyAdmins(text, withButton), publicUrl, verifyInitData: (d) => verifyInitData(d) });
+  const shop = createBookShop({ getShop: () => (store.shop ||= { orders: {} }), getBook: () => store.book, save, say, tgCall, tgUpload, notifyAdmins: (text, withButton, markup) => notifyAdmins(text, withButton, markup), isAdminTg: (id) => Boolean(store.admins[String(id)]), publicUrl, requireAdmin, recordAudit });
   const sendPlain = async (chatId, text) => (await tgCall('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true })).message_id;
   const fileUrl = async (fileId) => `https://api.telegram.org/file/bot${token}/${(await tgCall('getFile', { file_id: fileId })).file_path}`;
   /* Аватар пользователя: последнее фото профиля (бот видит его, если пользователь не скрыл настройками приватности). */
@@ -200,6 +212,8 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
       try { await tgCall('sendMessage', { chat_id: chatId, text: 'Готово: вся информация об авторизации в этом Telegram удалена (аккаунт ученика, доступ администратора, кабинет пособия). Чтобы начать заново, отправьте нужный код.', reply_markup: { remove_keyboard: true } }); } catch (error) { console.warn(error.message); }
       return;
     }
+    /* Покупка пособия: /start buy_<токен заказа> со страницы оплаты. */
+    if (shop.isClaim(text)) { await shop.claim(chatId, tgId, shop.claimToken(text)); return; }
     /* Пособие «10 из 10»: код 6767, имя и тесты. Переписку с участниками в CRM не пишем. */
     const isAdminTg = Boolean(store.admins[tgId]);
     if (book.isBookCode(text) || (store.book[tgId] && (!isAdminTg || store.book[tgId].awaitingName))) {
@@ -288,11 +302,11 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
   }
 
   /* уведомление всем авторизованным администраторам; возвращает число доставленных */
-  async function notifyAdmins(text, withButton = true) {
+  async function notifyAdmins(text, withButton = true, markup = null) {
     if (!token) return 0;
     let delivered = 0;
     for (const tgId of Object.keys(store.admins)) {
-      try { await say(tgId, text, withButton ? { reply_markup: openAdminButton() } : {}); delivered += 1; }
+      try { await say(tgId, text, markup ? { reply_markup: markup } : withButton ? { reply_markup: openAdminButton() } : {}); delivered += 1; }
       catch (error) { console.warn(`Telegram admin notify failed (${tgId}):`, error.message); }
     }
     return delivered;
@@ -317,11 +331,12 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
 
   function register(app) {
     book.registerRoutes(app);
+    shop.registerRoutes(app);
     app.post('/api/telegram/webhook', (req, res) => {
       if (!token || req.get('x-telegram-bot-api-secret-token') !== webhookSecret) return res.sendStatus(403);
       res.sendStatus(200);
       const update = req.body || {};
-      if (update.callback_query) book.handleCallback(update.callback_query).catch((error) => console.error('Book callback:', error.message));
+      if (update.callback_query) shop.handleCallback(update.callback_query).then((done) => (done ? true : book.handleCallback(update.callback_query))).catch((error) => console.error('Book callback:', error.message));
       else handleMessage(update.message).catch((error) => console.error('Telegram handler:', error.message));
     });
 

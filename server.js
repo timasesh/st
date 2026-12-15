@@ -61,7 +61,7 @@ const LEGACY_DEFAULT_PASSWORD_HASH = 'PVp1UE40/4mVYCL30qMrK8eDOEP2Wi4okglSmBMh6W
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '14mb', verify: (req, _res, buf) => { if (req.url.startsWith('/api/crm/webhooks/')) req.rawBody = buf; } }));
+app.use(express.json({ limit: '14mb', verify: (req, _res, buf) => { if (req.url.startsWith('/api/crm/webhooks/') || req.url.startsWith('/api/book/shop/qutpay')) req.rawBody = buf; } }));
 // CRM: любое изменение пробных уроков (в админке или у преподавателя) подтягивается в заявки.
 app.use(['/api/admin/trial-lessons', '/api/teacher/trial-lessons'], (req, res, next) => {
   if (req.method !== 'GET') res.on('finish', () => { if (res.statusCode < 400) crm.scheduleTrialSync(); });
