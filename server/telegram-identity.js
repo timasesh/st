@@ -237,7 +237,10 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
     if (shop.isClaim(text)) { await shop.claim(chatId, tgId, shop.claimToken(text)); return; }
     /* Пособие «10 из 10»: код 6767, имя и тесты. Переписку с участниками в CRM не пишем. */
     const isAdminTg = Boolean(store.admins[tgId]);
-    if (book.isBookCode(text) || (store.book[tgId] && (!isAdminTg || store.book[tgId].awaitingName))) {
+    /* Код администратора важнее кабинета пособия: участник пособия тоже может стать администратором. */
+    const compactText = text.replace(/[\s-]/g, '');
+    const isAdminCodeAttempt = /^\d{7,12}$/.test(compactText) && compactText.length === getAdminCode().length;
+    if (book.isBookCode(text) || (store.book[tgId] && !isAdminCodeAttempt && (!isAdminTg || store.book[tgId].awaitingName))) {
       if (await book.handleMessage(message, tgId, { linked: Boolean(linkedAccount) })) return;
     }
     /* CRM: входящее сообщение попадает в Inbox. Коды (STID, код администратора) — секреты, их не сохраняем. */
