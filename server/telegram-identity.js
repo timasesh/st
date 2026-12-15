@@ -189,7 +189,7 @@ export function createTelegramIdentity({ getSupabase, dataDir, getAccounts, refr
     const linkedAccount = linkedId ? getAccounts().find((a) => a.id === linkedId && a.status !== 'withdrawn') : null;
     /* Пособие «10 из 10»: код 6767, имя и тесты. Переписку с участниками в CRM не пишем. */
     const isAdminTg = Boolean(store.admins[tgId]);
-    if (!isAdminTg && (book.isBookCode(text) || store.book[tgId])) {
+    if (book.isBookCode(text) || (store.book[tgId] && (!isAdminTg || store.book[tgId].awaitingName))) {
       if (await book.handleMessage(message, tgId, { linked: Boolean(linkedAccount) })) return;
     }
     /* CRM: входящее сообщение попадает в Inbox. Коды (STID, код администратора) — секреты, их не сохраняем. */

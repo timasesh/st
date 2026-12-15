@@ -20,13 +20,16 @@ test('банк темы 1: 100 уникальных заданий, у кажд�
   assert.equal(bank.questions.length, 100);
   assert.equal(new Set(bank.questions.map((q) => q.text)).size, 100);
   for (const q of bank.questions) assert.equal(new Set([q.answer, ...q.wrong]).size, 5);
-  assert.equal(getBank(2), null);
+  assert.equal(getBank(2).questions.length, 100);
+  assert.equal(new Set(getBank(2).questions.map((q) => q.text)).size, 100);
+  assert.equal(getBank(3), null);
 });
 
 test('код 6767 → имя → панель только с тестом 1 → ссылка на сайт → тест и результат', async () => {
   const { bot, book, sent } = setup();
   assert.equal(BOOK_CODE, '6767');
   assert.equal(await bot.handleMessage(msg('hello'), '5', { linked: false }), false);
+  assert.equal(bot.isBookCode('676767'), true); assert.equal(bot.isBookCode('/start 6767'), true); assert.equal(bot.isBookCode('67670'), false);
   assert.equal(await bot.handleMessage(msg('/start 6767'), '5', { linked: false }), true);
   await bot.handleMessage(msg('А'), '5', { linked: false });
   assert.equal(book['5'].name, '');
@@ -54,7 +57,11 @@ test('код 6767 → имя → панель только с тестом 1 →
     const bank = getBank(1).questions; const byText = new Map(bank.map((q) => [q.text, q]));
     const answers = a.questions.map((q, i) => (i < 9 ? q.options.indexOf(byText.get(q.text).answer) : (q.options.indexOf(byText.get(q.text).answer) + 1) % 5));
     const res = await (await fetch(`${base}/api/book/test/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: token, attemptId: a.attemptId, answers }) })).json();
-    assert.equal(res.score, 9); assert.equal(res.passed, true); assert.equal(res.review.length, 10);
+    assert.equal(res.score, 9); assert.equal(res.passed, true); assert.equal(res.nextOpen, true); assert.equal(res.review.length, 10);
+    // тест 2 открылся и тоже даёт 10 случайных заданий из своего банка
+    const t2 = await (await fetch(`${base}/api/book/test?t=${encodeURIComponent(token)}&n=2`)).json();
+    assert.equal(t2.questions.length, 10); assert.equal(t2.test, 2);
+    assert.equal((await fetch(`${base}/api/book/test?t=${encodeURIComponent(token)}&n=3`)).status, 403);
     assert.equal(book['5'].results[1].best, 9);
     // повторная отправка той же попытки не принимается
     assert.equal((await fetch(`${base}/api/book/test/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: token, attemptId: a.attemptId, answers }) })).status, 400);

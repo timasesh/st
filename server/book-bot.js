@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { BOOK_TOPICS, TEST_SIZE, getBank } from './book-tests.js';
 
 export const BOOK_CODE = process.env.BOOK_CODE_MATH || '6767';
+const BOOK_CODES = new Set([BOOK_CODE, '676767']); /* 6767 и вариант 676767 */
 export const PASS_SCORE = 8;
 const LINK_TTL = 24 * 3600 * 1000;
 const ATTEMPT_TTL = 3 * 3600 * 1000;
@@ -14,7 +15,7 @@ const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0;
 
 export function createBookBot({ tgCall, say, getBook, save, notifyAdmins, secret, publicUrl }) {
   const attempts = new Map(); // attemptId -> { tgId, test, items: [{ id, correct, why }], exp }
-  const isBookCode = (text) => String(text || '').replace(/^\/start(@\w+)?\s*/i, '').trim() === BOOK_CODE;
+  const isBookCode = (text) => BOOK_CODES.has(String(text || '').replace(/^\/start(@\w+)?\s*/i, '').replace(/[\s-]/g, ''));
   const participant = (tgId) => getBook()[tgId] || null;
   const hasBank = (n) => Boolean(getBank(n));
   const isOpen = (p, n) => hasBank(n) && (n === 1 || (p.results?.[n - 1]?.best || 0) >= PASS_SCORE);
