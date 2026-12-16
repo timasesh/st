@@ -14,10 +14,10 @@ export const BOOK_PRICE = Number(process.env.BOOK_PRICE) || 1990;
 export const BOOK_PRICE_PROF = Number(process.env.BOOK_PRICE_PROF) || 2990;
 const PDF_PATH = process.env.BOOK_PDF_PATH || path.join(ROOT, 'private', 'StudyTask_posobie_matgramotnost_ENT_2027.pdf');
 const PDF_PATH_PROF = process.env.BOOK_PDF_PATH_PROF || path.join(ROOT, 'private', 'StudyTask_posobie_profilnaya_matematika.pdf');
-const PDF_NAME = 'StudyTask_10iz10_matgramotnost_ENT_2027.pdf';
+const PDF_NAME = 'Пособие_Мат_грамотность.pdf';
 const PRODUCTS = {
   lit: { id: 'lit', price: BOOK_PRICE, title: '«10 из 10: Математическая грамотность. ЕНТ 2027»', short: '10 из 10', file: PDF_NAME, cabinet: '/book-app', meta: 'pdf', fid: 'pdfFileId', sig: 'pdfSig', page: 3, last: false },
-  prof: { id: 'prof', price: BOOK_PRICE_PROF, title: '«Профильная математика. ЕНТ 2027»', short: 'Профильная математика', file: 'StudyTask_profilnaya_matematika_ENT_2027.pdf', cabinet: '/book-app?b=prof', meta: 'pdfProf', fid: 'pdfFileIdProf', sig: 'pdfSigProf', page: 4, last: true },
+  prof: { id: 'prof', price: BOOK_PRICE_PROF, title: '«Профильная математика. ЕНТ 2027»', short: 'Профильная математика', file: 'Пособие_Математика.pdf', cabinet: '/book-app?b=prof', meta: 'pdfProf', fid: 'pdfFileIdProf', sig: 'pdfSigProf', page: 4, last: true },
 };
 const prodOf = (x) => PRODUCTS[typeof x === 'string' ? x : x?.book] || PRODUCTS.lit;
 const BOT_USERNAME = (process.env.BOT_USERNAME || 'studytaskkzbot').replace(/^@/, '');
@@ -276,7 +276,7 @@ export function createBookShop({ getShop, getBook, save, say, tgCall, tgUpload, 
       catch (error) { return res.json({ source: 'missing', name: '', size: 0, updatedAt: '', by: '', canUpload: Boolean(storage), maxMb: 50, error: 'Файл пособия не найден. Загрузите PDF.' }); }
     });
     app.get('/api/admin/book-file/download', requireAdmin, async (req, res) => {
-      try { const P = prodOf(String(req.query.book || 'lit')); const f = await loadPdf(P.id); const buf = f.buffer || await fs.readFile(pathOf(P)); res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${P.file}"`, 'Cache-Control': 'no-store' }); return res.send(buf); }
+      try { const P = prodOf(String(req.query.book || 'lit')); const f = await loadPdf(P.id); const buf = f.buffer || await fs.readFile(pathOf(P)); res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${P.id}.pdf"; filename*=UTF-8''${encodeURIComponent(P.file)}`, 'Cache-Control': 'no-store' }); return res.send(buf); }
       catch { return res.status(404).json({ error: 'Файл не найден.' }); }
     });
     app.post('/api/admin/book-file', requireAdmin, rawPdf, async (req, res) => {

@@ -89,22 +89,23 @@ export default function BookApp() {
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [bookId, setBookId] = useState<'lit' | 'prof'>(BOOK_ID === 'prof' ? 'prof' : 'lit'); /* вкладка: тесты первого или второго пособия */
 
   const api = useCallback(async (path: string, body?: unknown) => {
-    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Tg-Init-Data': tg?.initData || '', 'X-Book': BOOK_ID }, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Tg-Init-Data': tg?.initData || '', 'X-Book': bookId }, body: body ? JSON.stringify(body) : undefined });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d?.error || 'Что-то пошло не так. Попробуйте ещё раз.');
     return d;
-  }, [tg]);
+  }, [tg, bookId]);
 
   useEffect(() => {
-    document.title = BOOK_ID === 'prof' ? 'Кабинет · Профильная математика' : 'Кабинет · 10 из 10';
+    document.title = bookId === 'prof' ? 'Кабинет · Профильная математика' : 'Кабинет · 10 из 10';
     if (!document.getElementById('golos-font')) { const l = document.createElement('link'); l.id = 'golos-font'; l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap'; document.head.appendChild(l); }
     loadTelegram().then((w) => {
       if (w) { try { w.ready(); w.expand(); w.setHeaderColor?.('#EFF6FF'); w.setBackgroundColor?.('#EFF6FF'); } catch { /* старые версии */ } }
       setTg(w); setReady(true);
     });
-  }, []);
+  }, [bookId]);
 
   const loadCabinet = useCallback(() => {
     setError('');
@@ -232,9 +233,15 @@ export default function BookApp() {
   const passedCount = topicTests.filter((t) => t.state === 'passed').length;
   return shell(
     <div>
-      <div className="relative mb-5 flex items-center gap-3">
+      <div className="relative mb-4 flex items-center gap-3">
         <img src="/static/st-logo-3d.webp" alt="Study Task" width={64} height={44} className="h-11 w-auto object-contain" />
         <div className="text-xs font-bold uppercase leading-tight tracking-wide text-[#64748B]">{cab.book.head[0]}<br />{cab.book.head[1]}</div>
+      </div>
+      <div role="tablist" aria-label="Пособие" className="mb-5 grid grid-cols-2 gap-1 rounded-2xl bg-[#DBEAFE] p-1">
+        {([['lit', 'Математическая грамотность'], ['prof', 'Профильная математика']] as const).map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={bookId === id} onClick={() => { if (id !== bookId) { setCab(null); setBookId(id); } }}
+            className={`min-h-[48px] rounded-xl px-2 text-center text-[13px] font-extrabold leading-tight transition ${bookId === id ? 'bg-white text-[#2563EB] shadow-[0_2px_0_#93C5FD]' : 'text-[#1E3A5F]'}`} style={FONT_HEAD}>{label}</button>
+        ))}
       </div>
       <h1 className="text-3xl font-extrabold leading-tight text-[#172554]" style={FONT_HEAD}>Привет, {cab.name}! 👋</h1>
       <p className="mt-1 text-[15px] text-[#1E3A5F]">Проходите тесты по темам пособия. Чтобы открыть следующий, набирайте <b>{cab.passScore} из 10</b> и больше.</p>

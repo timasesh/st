@@ -236,7 +236,7 @@ test('второе пособие (профильная математика): �
     const o = Object.values(shopStore.orders).find((x) => x.book === 'prof');
     const { order, delivered } = { order: o, delivered: await (async () => { o.status = 'paid'; return true; })() }; assert.ok(order && delivered);
     await post(`/api/admin/book-orders/${o.id}/confirm`);
-    const up = calls.find((c) => c.method === 'sendDocument' && c.field === 'document'); assert.equal(up.fields.chat_id, '88'); assert.match(up.name, /profilnaya/); assert.match(up.fields.caption, /Профильная математика/);
+    const up = calls.find((c) => c.method === 'sendDocument' && c.field === 'document'); assert.equal(up.fields.chat_id, '88'); assert.equal(up.name, 'Пособие_Математика.pdf'); assert.match(up.fields.caption, /Профильная математика/);
     assert.equal(shopStore.pdfFileIdProf, 'FILE1'); assert.equal(shopStore.pdfFileId, undefined); // кэш file_id отдельный
     assert.ok(book['88'].books.prof); assert.equal(book['88'].last, 'prof');
     assert.ok(calls.some((c) => c.method === 'sendMessage' && c.body.reply_markup?.inline_keyboard?.[0]?.[0]?.web_app?.url === 'https://example.test/book-app?b=prof'));

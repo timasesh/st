@@ -143,7 +143,7 @@ export default function BookShop({ book = 'lit' }: { book?: BookId }) {
   return (
     <div className="lp" style={{ paddingBottom: 84 }}>
       <header className="lp-header"><div className="lp-wrap flex h-16 items-center justify-between gap-3">
-        <a href="/" className="flex items-center gap-2.5" aria-label="Study Task"><img src="/static/st-logo-3d.webp" alt="" className="h-10 w-10" /><span className="text-lg font-extrabold text-[#172554]" style={HEAD}>Study Task</span></a>
+        <a href="/" className="flex items-center gap-2.5" aria-label="Study Task"><img src="/static/st-logo-3d.webp" alt="" width={58} height={40} className="h-10 w-auto object-contain" /><span className="text-lg font-extrabold text-[#172554]" style={HEAD}>Study Task</span></a>
         <div className="flex items-center gap-2">
           <a href={o.href} className="lp-navlink hidden sm:inline-flex">{o.title}</a>
           <BuyButton className="!min-h-[44px] !px-5 !py-2.5 !text-sm" />
