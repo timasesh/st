@@ -28,6 +28,7 @@ import AdminFeedback from './AdminFeedback';
 import AdminProducts from './AdminProducts';
 import MathText, { QuestionFigure } from '../shared/MathText';
 import { LoginLayout, LoginField, LoginError, LoginSubmit } from './LoginLayout';
+import { loginPath } from '../shared/siteConfig';
 
 type LoginPageProps = {
   onLoginSuccess: (name: string, studentClass: string, accountId: string, progress: Partial<LoginProgress> | null, role: 'student' | 'parent' | 'teacher') => void;
@@ -317,7 +318,7 @@ export function UserPortalPage({ expectedRole, embedded }: { expectedRole: 'stud
       if (response.status === 401) {
         if (embedded) { embedded.onUnauthorized(); return; }
         try { sessionStorage.setItem('study_task_login_notice', 'Сеанс завершился. Войдите в аккаунт, чтобы продолжить.'); } catch (reason) { console.error('[StudyTask] Could not save login notice:', reason); }
-        window.location.replace(expectedRole === 'teacher' ? '/teacher_login' : '/login'); return;
+        window.location.replace(loginPath(expectedRole === 'teacher' ? 'teacher' : 'student')); return;
       }
       if (!response.ok) throw new Error(result.error || 'Не удалось загрузить личный кабинет.');
       if (result.account?.role !== expectedRole) { if (embedded) { embedded.onUnauthorized(); return; } window.location.replace(result.account?.role === 'teacher' ? '/teacher/' : result.account?.role === 'parent' ? '/parent' : '/student'); return; }
@@ -327,7 +328,7 @@ export function UserPortalPage({ expectedRole, embedded }: { expectedRole: 'stud
       getFriendlyError(reason, 'Не удалось загрузить личный кабинет.');
       if (embedded) { embedded.onUnauthorized(); return; }
       try { sessionStorage.setItem('study_task_login_notice', 'Не удалось открыть личный кабинет. Войдите в аккаунт ещё раз. Если ошибка повторится, обратитесь к администратору.'); } catch (storageError) { console.error('[StudyTask] Could not save login notice:', storageError); }
-      window.location.replace(expectedRole === 'teacher' ? '/teacher_login' : '/login');
+      window.location.replace(loginPath(expectedRole === 'teacher' ? 'teacher' : 'student'));
     }
     finally { setLoading(false); }
   };
@@ -524,7 +525,7 @@ export function UserPortalPage({ expectedRole, embedded }: { expectedRole: 'stud
   const logout = async () => {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     if (embedded) { embedded.onLogout(); return; }
-    window.location.assign(expectedRole === 'teacher' ? '/teacher_login' : '/login');
+    window.location.assign(loginPath(expectedRole === 'teacher' ? 'teacher' : 'student'));
   };
 
   const isStudentRole = () => expectedRole === 'student';
@@ -796,7 +797,7 @@ export function AdminDashboardPage() {
       .then(readApiResponse)
       .then(async (result: AdminSession) => {
         if (!result.authenticated) {
-          window.location.replace('/admin_login');
+          window.location.replace(loginPath('admin'));
           return;
         }
         setAuthorized(true);
@@ -807,7 +808,7 @@ export function AdminDashboardPage() {
       .catch((reason) => {
         const message = getFriendlyError(reason, 'Не удалось открыть панель. Войдите в аккаунт администратора ещё раз.');
         try { sessionStorage.setItem('study_task_admin_login_notice', message); } catch (storageError) { console.error('[StudyTask] Could not save login notice:', storageError); }
-        window.location.replace('/admin_login');
+        window.location.replace(loginPath('admin'));
       })
       .finally(() => setLoading(false));
   }, []);
@@ -1103,7 +1104,7 @@ export function AdminDashboardPage() {
 
   const logout = async () => {
     await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' });
-    window.location.replace('/admin_login');
+    window.location.replace(loginPath('admin'));
   };
 
   const changeAdminPassword = async (event: FormEvent<HTMLFormElement>) => {

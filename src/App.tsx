@@ -13,6 +13,7 @@ const Pricing = lazy(() => import('./components/Pricing'));
 const FreeTrial = lazy(() => import('./components/FreeTrial'));
 const ContactForm = lazy(() => import('./components/ContactForm'));
 const Footer = lazy(() => import('./components/Footer'));
+import { loginPage, loginPath, rememberLoginPath, studentLoginEnabled } from './shared/siteConfig';
 const StudentLoginPage = lazy(() => import('./components/AuthPages').then((module) => ({ default: module.StudentLoginPage })));
 const AdminLoginPage = lazy(() => import('./components/AuthPages').then((module) => ({ default: module.AdminLoginPage })));
 const UserPortalPage = lazy(() => import('./components/AuthPages').then((module) => ({ default: module.UserPortalPage })));
@@ -253,7 +254,10 @@ export default function App() {
     return withPageLoading(<IntensiveSignup />);
   }
   if (window.location.pathname === '/posobie' || window.location.pathname === '/posobie/') {
-    return withPageLoading(<BookShop />);
+    return withPageLoading(<BookShop book="lit" />);
+  }
+  if (window.location.pathname === '/posobie-profil' || window.location.pathname === '/posobie-profil/') {
+    return withPageLoading(<BookShop book="prof" />);
   }
   if (window.location.pathname === '/book-app' || window.location.pathname === '/book-app/') {
     return withPageLoading(<BookApp />);
@@ -267,10 +271,11 @@ export default function App() {
   if (window.location.pathname === '/test' || window.location.pathname.startsWith('/test/')) {
     return withPageLoading(<PublicTest />);
   }
-  if (window.location.pathname === '/login') {
+  rememberLoginPath();
+  if (window.location.pathname === '/login' && studentLoginEnabled()) {
     return withPageLoading(<StudentLoginPage onLoginSuccess={handleLoginSuccess} />);
   }
-  if (window.location.pathname === '/teacher_login') {
+  if (loginPage() === 'teacher_login') {
     return withPageLoading(<StudentLoginPage expectedRole="teacher" onLoginSuccess={handleLoginSuccess} />);
   }
   if (window.location.pathname === '/student' || window.location.pathname === '/student/') {
@@ -282,7 +287,7 @@ export default function App() {
   if (window.location.pathname === '/teacher' || window.location.pathname === '/teacher/') {
     return withPageLoading(<UserPortalPage expectedRole="teacher" />);
   }
-  if (window.location.pathname === '/admin_login') {
+  if (loginPage() === 'admin_login') {
     return withPageLoading(<AdminLoginPage />);
   }
   if (window.location.pathname === '/admin') {
@@ -297,7 +302,7 @@ export default function App() {
       
       {/* Sticky Navigation */}
       <Navbar
-        onOpenAuthModal={() => window.location.assign('/login')}
+        onOpenAuthModal={() => window.location.assign(loginPath('student'))}
       />
 
       {/* Main Sections */}

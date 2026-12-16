@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, CheckCircle2, ChevronRight, Download, ExternalLink, LoaderCircle, RotateCw, Search, Send, Upload, XCircle } from 'lucide-react';
 
-/* Вкладка «Продукты» в админ-панели. Сейчас один продукт: пособие «10 из 10: Математическая грамотность».
+/* Вкладка «Продукты» в админ-панели. Два пособия: «10 из 10: Математическая грамотность» и «Профильная математика».
    Здесь можно заменить PDF-файл (его получают новые покупатели) и посмотреть все оплаты. */
-type Order = { id: string; code: string; name: string; phone: string; amount: number; status: 'pending' | 'paid' | 'rejected'; createdAt: string; paidAt: string; delivered: boolean; telegram: boolean; claimedPaid: boolean; invoiceStatus: string; receiptUrl: string; how: string };
-type Orders = { price: number; total: number; paidCount: number; autoPay: boolean; sandbox: boolean; orders: Order[] };
+type Order = { book?: 'lit' | 'prof'; id: string; code: string; name: string; phone: string; amount: number; status: 'pending' | 'paid' | 'rejected'; createdAt: string; paidAt: string; delivered: boolean; telegram: boolean; claimedPaid: boolean; invoiceStatus: string; receiptUrl: string; how: string };
+type Orders = { price: number; prices?: { lit: number; prof: number }; total: number; paidCount: number; autoPay: boolean; sandbox: boolean; orders: Order[] };
 type FileInfo = { source: 'uploaded' | 'default' | 'missing'; name: string; size: number; updatedAt: string; by: string; canUpload: boolean; maxMb: number; error?: string };
 
 const fmtDate = (iso: string) => (iso ? new Date(iso).toLocaleString('ru-RU', { timeZone: 'Asia/Almaty', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
@@ -26,12 +26,13 @@ function BookProduct({ onBack }: { onBack: () => void }) {
   const [loading, setLoading] = useState(false); const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>('all'); const [q, setQ] = useState('');
   const [busy, setBusy] = useState(''); const input = useRef<HTMLInputElement>(null);
+  const [book, setBook] = useState<'lit' | 'prof'>('lit');
 
   const load = useCallback(async () => {
     setLoading(true); setErr('');
-    try { const [o, f] = await Promise.all([call<Orders>('/api/admin/book-orders'), call<FileInfo>('/api/admin/book-file')]); setData(o); setFile(f); }
+    try { const [o, f] = await Promise.all([call<Orders>('/api/admin/book-orders'), call<FileInfo>(`/api/admin/book-file?book=${book}`)]); setData(o); setFile(f); }
     catch (e) { setErr((e as Error).message); } finally { setLoading(false); }
-  }, []);
+  }, [book]);
   useEffect(() => { void load(); }, [load]);
 
   const upload = async (f: File | undefined) => {
@@ -39,7 +40,7 @@ function BookProduct({ onBack }: { onBack: () => void }) {
     if (!/\.pdf$/i.test(f.name)) { setErr('Выберите файл в формате PDF.'); return; }
     if (!window.confirm(`Заменить пособие файлом «${f.name}» (${fmtSize(f.size)})? Новые покупатели получат уже его.`)) return;
     setBusy('upload');
-    try { await call('/api/admin/book-file', { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'x-file-name': encodeURIComponent(f.name) }, body: f }); setMsg('Файл заменён. Следующие покупатели получат новую версию.'); await load(); }
+    try { await call(`/api/admin/book-file?book=${book}`, { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'x-file-name': encodeURIComponent(f.name) }, body: f }); setMsg('Файл заменён. Следующие покупатели получат новую версию.'); await load(); }
     catch (e) { setErr((e as Error).message); } finally { setBusy(''); if (input.current) input.current.value = ''; }
   };
   const act = async (o: Order, action: 'confirm' | 'reject' | 'resend' | 'simulate') => {
@@ -59,7 +60,8 @@ function BookProduct({ onBack }: { onBack: () => void }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button type="button" onClick={onBack} className="flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-2 text-sm font-bold text-muted hover:bg-primary-light"><ArrowLeft className="h-4 w-4" /> Все продукты</button>
         <div className="flex items-center gap-2">
-          <a href="/posobie" target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-2 text-sm font-bold text-primary hover:bg-primary-light"><ExternalLink className="h-4 w-4" /> Страница продажи</a>
+          <a href="/posobie" target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-2 text-sm font-bold text-primary hover:bg-primary-light"><ExternalLink className="h-4 w-4" /> Матграмотность</a>
+          <a href="/posobie-profil" target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-2 text-sm font-bold text-primary hover:bg-primary-light"><ExternalLink className="h-4 w-4" /> Профильная математика</a>
           <button type="button" onClick={() => void load()} disabled={loading} className="flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-2 text-sm font-bold text-muted hover:bg-primary-light disabled:opacity-60">{loading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />} Обновить</button>
         </div>
       </div>
@@ -68,14 +70,14 @@ function BookProduct({ onBack }: { onBack: () => void }) {
       {msg && <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700">{msg}</p>}
 
       {data && (<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {stat('Выручка', fmtMoney(data.total), 'text-emerald-600')}{stat('Оплачено', String(data.paidCount))}{stat('Ждут оплаты', String(pending), 'text-amber-600')}{stat('Цена', fmtMoney(data.price))}
+        {stat('Выручка', fmtMoney(data.total), 'text-emerald-600')}{stat('Оплачено', String(data.paidCount))}{stat('Ждут оплаты', String(pending), 'text-amber-600')}{stat('Цена', data.prices ? `${fmtMoney(data.prices.lit)} / ${fmtMoney(data.prices.prof)}` : fmtMoney(data.price))}
       </div>)}
 
       {data && !data.autoPay && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">Автоматическая оплата (QutPay) не подключена: не задан QUTPAY_API_KEY. Сейчас оплаты подтверждаются вручную кнопкой «Подтвердить».</p>}
       {data?.sandbox && <p className="rounded-xl bg-sky-50 px-4 py-3 text-sm font-semibold text-sky-800">Тестовый режим QutPay (ключ qp_test_): деньги не списываются. Для проверки цепочки используйте «Имитировать оплату».</p>}
 
       <div className="rounded-2xl border border-border bg-white p-5 shadow-sm">
-        <h3 className="font-display text-lg font-extrabold">Файл пособия</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-display text-lg font-extrabold">Файл пособия</h3><div className="flex gap-1">{([['lit', 'Математическая грамотность'], ['prof', 'Профильная математика']] as const).map(([k, l]) => (<button key={k} type="button" onClick={() => setBook(k)} className={`rounded-full px-3 py-1.5 text-xs font-bold ${book === k ? 'bg-primary text-white' : 'bg-primary-light text-muted hover:text-primary'}`}>{l}</button>))}</div></div>
         {file && (<div className="mt-3 flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0 text-sm">
             {file.source === 'missing' ? <p className="font-bold text-rose-700">{file.error}</p> : (<>
@@ -84,7 +86,7 @@ function BookProduct({ onBack }: { onBack: () => void }) {
             <p className="mt-1 text-xs text-muted">Этот файл бот отправляет покупателям после оплаты. До {file.maxMb} МБ, только PDF.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <a href="/api/admin/book-file/download" className="flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-bold text-primary hover:bg-primary-light"><Download className="h-4 w-4" /> Скачать</a>
+            <a href={`/api/admin/book-file/download?book=${book}`} className="flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-bold text-primary hover:bg-primary-light"><Download className="h-4 w-4" /> Скачать</a>
             {file.canUpload && (<>
               <input ref={input} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => void upload(e.target.files?.[0])} />
               <button type="button" disabled={busy === 'upload'} onClick={() => input.current?.click()} className="clay-btn flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-dark disabled:opacity-60">{busy === 'upload' ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Заменить файл</button>
@@ -110,7 +112,7 @@ function BookProduct({ onBack }: { onBack: () => void }) {
                 <tr key={o.id} className="border-t border-border align-top">
                   <td className="whitespace-nowrap px-3 py-3 text-muted">{fmtDate(o.paidAt || o.createdAt)}</td>
                   <td className="px-3 py-3 font-bold">{o.code}</td>
-                  <td className="px-3 py-3"><p className="font-bold text-ink">{o.name}</p><p className="text-xs text-muted">{o.phone}</p></td>
+                  <td className="px-3 py-3"><p className="font-bold text-ink">{o.name}</p><p className="text-xs text-muted">{o.phone}</p><p className="text-xs font-bold text-primary">{o.book === 'prof' ? 'Профильная математика' : 'Математическая грамотность'}</p></td>
                   <td className="whitespace-nowrap px-3 py-3 font-bold">{fmtMoney(o.amount)}</td>
                   <td className="px-3 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${BADGE[o.status]}`}>{LABEL[o.status]}</span>{o.status === 'paid' && o.how && <p className="mt-1 text-xs text-muted">{o.how}</p>}{o.status === 'pending' && o.claimedPaid && <p className="mt-1 text-xs font-bold text-amber-700">нажал «Я оплатил»</p>}{o.status === 'pending' && o.invoiceStatus && <p className="mt-1 text-xs text-muted">счёт: {o.invoiceStatus}</p>}</td>
                   <td className="px-3 py-3 text-xs">{o.status !== 'paid' ? <span className="text-muted">-</span> : o.delivered ? <span className="flex items-center gap-1 font-bold text-emerald-700"><CheckCircle2 className="h-4 w-4" /> отправлено</span> : o.telegram ? <span className="flex items-center gap-1 font-bold text-rose-700"><XCircle className="h-4 w-4" /> не отправилось</span> : <span className="font-bold text-amber-700">ждёт открытия бота</span>}</td>
@@ -140,7 +142,7 @@ export default function AdminProducts() {
       <div className="grid gap-3 sm:grid-cols-2">
         <button type="button" onClick={() => setProduct('book')} className="group flex items-center gap-4 rounded-2xl border-2 border-border bg-primary-light/40 p-4 text-left transition hover:border-primary hover:bg-primary-light">
           <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-primary text-white"><BookOpen className="h-6 w-6" /></span>
-          <span className="min-w-0 flex-1"><span className="block font-display text-base font-extrabold text-ink">Пособие: Математическая грамотность</span><span className="block text-sm text-muted">Файл, оплаты, выдача покупателям</span></span>
+          <span className="min-w-0 flex-1"><span className="block font-display text-base font-extrabold text-ink">Пособия ЕНТ 2027 (2 шт.)</span><span className="block text-sm text-muted">Файлы, оплаты, выдача покупателям</span></span>
           <ChevronRight className="h-5 w-5 text-muted transition group-hover:translate-x-0.5 group-hover:text-primary" />
         </button>
       </div>

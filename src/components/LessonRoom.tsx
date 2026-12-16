@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { loginPath } from '../shared/siteConfig';
 import { ArrowLeft, Check, Link2, PenTool, Video } from 'lucide-react';
 
 const StudyTaskBoard = lazy(() => import('./StudyTaskBoard'));
@@ -114,7 +115,7 @@ export default function LessonRoom() {
     <main className="flex h-[100dvh] flex-col bg-bg">
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-white px-2 py-1.5 sm:px-3 sm:py-2">
         {!isGuest && (
-          <a href={info ? backHref(info.role) : '/login'} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border px-3 text-sm font-bold text-muted hover:bg-primary-light" aria-label="В кабинет">
+          <a href={info ? backHref(info.role) : loginPath('student')} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border px-3 text-sm font-bold text-muted hover:bg-primary-light" aria-label="В кабинет">
             <ArrowLeft className="h-4 w-4" /><span className="hidden sm:inline">В кабинет</span>
           </a>
         )}

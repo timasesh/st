@@ -5,20 +5,21 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createBookShop, BOOK_PRICE } from '../server/book-shop.js';
+import { createBookShop, BOOK_PRICE, BOOK_PRICE_PROF } from '../server/book-shop.js';
 
 async function setup(opt = {}) {
   const qutCalls = []; let stored = null;
   const storage = { read: async () => { if (!stored) throw new Error('empty'); return stored; }, write: async (buf) => { stored = Buffer.from(buf); return 'disk'; } };
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shop-'));
   const pdfPath = path.join(dir, 'book.pdf'); if (!opt.noPdf) await fs.writeFile(pdfPath, '%PDF-1.4 test');
+  const pdfPathProf = path.join(dir, 'prof.pdf'); await fs.writeFile(pdfPathProf, '%PDF-1.4 profile book');
   const shopStore = { orders: {} }; const book = {}; const calls = []; const admin = []; let saves = 0;
   const shop = createBookShop({
     getShop: () => shopStore, getBook: () => book, save: async () => { saves += 1; }, say: async () => {},
     tgCall: async (method, body) => { calls.push({ method, body }); return {}; },
     tgUpload: async (method, fields, field, blob, name) => { calls.push({ method, fields, field, name, size: blob.size }); return { document: { file_id: 'FILE1' } }; },
     notifyAdmins: async (text, withButton, markup) => { admin.push({ text, markup }); },
-    isAdminTg: (id) => String(id) === '1', publicUrl: 'https://example.test', requireAdmin: (_q, _s, next) => next(), recordAudit: async () => {}, pdfPath, storage,
+    isAdminTg: (id) => String(id) === '1', publicUrl: 'https://example.test', requireAdmin: (_q, _s, next) => next(), recordAudit: async () => {}, pdfPath, pdfPathProf, storage,
     fetchImpl: async (url, init) => { const body = init.body ? JSON.parse(init.body) : null; qutCalls.push({ url, method: init.method, headers: init.headers, body }); if (opt.qutError) return { ok: false, status: 503, json: async () => ({ error: opt.qutError, message: 'касса' }) }; if (init.method === 'POST' && /\/invoices$/.test(url)) return { ok: true, status: 201, json: async () => ({ id: `inv_${qutCalls.length}`, status: 'pending', amount: body.amount, payUrl: `https://qut.kz/pay/inv_${qutCalls.length}`, expiresAt: 'x' }) }; if (/live=1/.test(url)) return { ok: true, status: 200, json: async () => ({ id: url.split('/invoices/')[1].split('?')[0], status: opt.liveStatus || 'pending', amount: 1990 }) }; return { ok: true, status: 200, json: async () => ({}) }; },
   });
   const app = express(); app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } })); shop.registerRoutes(app);
@@ -219,5 +220,27 @@ test('админка: замена файла пособия и скачиван
     assert.equal(shopStore.pdfFileId, ''); // кэш Telegram сброшен
     const resend = await (await post(`/api/admin/book-orders/${o.id}/resend`)).json(); assert.equal(resend.ok, true);
     const docs = calls.filter((c) => c.field === 'document'); assert.equal(docs.length, 2); assert.equal(docs[1].size, 32); // ушёл новый файл
+  } finally { server.close(); }
+});
+
+test('второе пособие (профильная математика): своя цена, свой файл, кабинет prof', async () => {
+  const { server, post, shop, book, calls, shopStore, base } = await setup();
+  try {
+    assert.equal(BOOK_PRICE_PROF, 2990);
+    const info = await (await fetch(`${base}/api/book/shop/info`)).json(); assert.deepEqual(info.prices, { lit: 1990, prof: 2990 });
+    const r = await (await post('/api/book/shop/order', { book: 'prof', name: 'Данияр', phone: '87001113344' })).json();
+    assert.equal(r.book, 'prof'); assert.equal(r.amount, 2990);
+    const other = await (await post('/api/book/shop/order', { book: 'lit', name: 'Данияр', phone: '87001113344' })).json(); // тот же телефон, другое пособие: отдельный заказ
+    assert.notEqual(other.token, r.token); assert.equal(other.amount, 1990);
+    await shop.claim(88, '88', r.token);
+    const o = Object.values(shopStore.orders).find((x) => x.book === 'prof');
+    const { order, delivered } = { order: o, delivered: await (async () => { o.status = 'paid'; return true; })() }; assert.ok(order && delivered);
+    await post(`/api/admin/book-orders/${o.id}/confirm`);
+    const up = calls.find((c) => c.method === 'sendDocument' && c.field === 'document'); assert.equal(up.fields.chat_id, '88'); assert.match(up.name, /profilnaya/); assert.match(up.fields.caption, /Профильная математика/);
+    assert.equal(shopStore.pdfFileIdProf, 'FILE1'); assert.equal(shopStore.pdfFileId, undefined); // кэш file_id отдельный
+    assert.ok(book['88'].books.prof); assert.equal(book['88'].last, 'prof');
+    assert.ok(calls.some((c) => c.method === 'sendMessage' && c.body.reply_markup?.inline_keyboard?.[0]?.[0]?.web_app?.url === 'https://example.test/book-app?b=prof'));
+    const list = await (await fetch(`${base}/api/admin/book-orders`)).json(); assert.ok(list.orders.some((x) => x.book === 'prof'));
+    const f = await (await fetch(`${base}/api/admin/book-file?book=prof`)).json(); assert.equal(f.name, 'prof.pdf');
   } finally { server.close(); }
 });

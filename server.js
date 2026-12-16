@@ -24,6 +24,7 @@ import { createCrm } from './server/crm/index.js';
 import { registerCareer } from './server/career.js';
 import { HttpError } from './server/crm/util.js';
 import { createBoardRooms } from './server/board-rooms.js';
+import { resolveLoginConfig, loginPageFor, injectPageConfig } from './server/login-urls.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(ROOT, '.env.local') });
@@ -3536,6 +3537,8 @@ createSchoolSprint({ getSupabase: () => supabase, dataDir, getAccounts: () => ac
 const studentSubjects = createStudentSubjects({ getSupabase: () => supabase, readJsonFileOr, writeJsonAtomically, dataDir });
 const adminAccount = (account) => account.role === 'student' || account.role === 'parent' ? { ...publicAccount(account), stid: identity.stidOf(account.id), telegramLinked: identity.isLinked(account.id), ...(account.role === 'student' ? { subjects: studentSubjects.get(account.id) } : {}) } : publicAccount(account);
 
+const loginConfig = resolveLoginConfig();
+
 async function start() {
   await initializeAuth();
   try { await identity.load(); await identity.ensureAll(); } catch (error) { console.warn('STID init failed:', error.message); }
@@ -3558,9 +3561,16 @@ async function start() {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'tg.html'));
     });
-    app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distDir, 'index.html'));
+    /* Все страницы SPA: в index.html вставляем настройки (страница входа админа/учителя по секретному адресу, видимость входа ученика). */
+    let indexHtml = '';
+    app.get('*', async (req, res, next) => {
+      try {
+        if (!indexHtml) indexHtml = await fs.readFile(path.join(distDir, 'index.html'), 'utf-8');
+        const page = loginPageFor(loginConfig, req.path);
+        res.setHeader('Cache-Control', page ? 'no-store' : 'no-cache');
+        if (page) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        res.status(200).type('html').send(injectPageConfig(indexHtml, loginConfig, page, req.path));
+      } catch (error) { next(error); }
     });
   } else {
     const { createServer } = await import('vite');
@@ -3572,6 +3582,14 @@ async function start() {
       try {
         const html = await fs.readFile(path.join(ROOT, 'tg.html'), 'utf-8');
         res.status(200).set({ 'Content-Type': 'text/html' }).end(await vite.transformIndexHtml(req.path, html));
+      } catch (error) { next(error); }
+    });
+    app.get('*', async (req, res, next) => {
+      if (req.path.includes('.') || req.path.startsWith('/@') || req.path.startsWith('/src/') || req.path.startsWith('/node_modules/') || req.path.startsWith('/api/') || !String(req.headers.accept || '').includes('text/html')) return next();
+      try {
+        const page = loginPageFor(loginConfig, req.path);
+        const html = await fs.readFile(path.join(ROOT, 'index.html'), 'utf-8');
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(injectPageConfig(await vite.transformIndexHtml(req.originalUrl, html), { ...loginConfig, studentLogin: true }, page, req.path));
       } catch (error) { next(error); }
     });
     app.use(vite.middlewares);

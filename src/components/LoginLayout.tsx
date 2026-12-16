@@ -8,11 +8,6 @@ import { AnimatePresence, motion } from 'motion/react';
 
 export type LoginRole = 'student' | 'teacher' | 'admin';
 
-const ROLE_TABS: Array<{ role: LoginRole; href: string; label: string; icon: LucideIcon }> = [
-  { role: 'student', href: '/login', label: 'Ученик · Родитель', icon: GraduationCap },
-  { role: 'teacher', href: '/teacher_login', label: 'Преподаватель', icon: BriefcaseBusiness },
-  { role: 'admin', href: '/admin_login', label: 'Администратор', icon: ShieldCheck },
-];
 
 const ROLE_ACCENT: Record<LoginRole, string> = { student: '#38bdf8', teacher: '#a78bfa', admin: '#34d399' };
 
@@ -256,17 +251,6 @@ export function LoginLayout({ role, eyebrow, title, subtitle, children }: { role
 
         <div className="relative z-10 flex flex-1 items-center py-7">
           <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: 'easeOut' }} className="mx-auto w-full max-w-[28rem]">
-            <nav aria-label="Тип входа" className="mb-7 grid grid-cols-3 gap-1 rounded-2xl bg-slate-100/90 p-1 ring-1 ring-slate-200/70">
-              {ROLE_TABS.map((tab) => {
-                const Icon = tab.icon;
-                const active = tab.role === role;
-                return (
-                  <a key={tab.role} href={tab.href} aria-current={active ? 'page' : undefined} className={`relative flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-center text-[11px] font-bold leading-tight transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 sm:flex-row sm:gap-1.5 sm:text-xs ${active ? 'bg-white text-blue-700 shadow-md shadow-blue-900/10 ring-1 ring-blue-100' : 'text-slate-500 hover:text-slate-800'}`}>
-                    <Icon className="h-4 w-4 shrink-0" /> <span>{tab.label}</span>
-                  </a>
-                );
-              })}
-            </nav>
 
             <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[.18em] text-blue-600">{eyebrow}</p>
             <h1 className="font-display text-[2.1rem] font-extrabold leading-[1.1] tracking-tight text-slate-950 sm:text-[2.5rem]">{title}</h1>

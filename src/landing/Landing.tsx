@@ -4,6 +4,7 @@ import {
   MonitorPlay, MousePointer2, PenLine, Puzzle, Square, Triangle, Circle, Type, TrendingUp, User, X, EyeOff, BookX,
 } from 'lucide-react';
 import { WHATSAPP_DISPLAY, whatsappUrl } from '../constants';
+import { studentLoginEnabled } from '../shared/siteConfig';
 import './landing.css';
 
 const TRIAL_URL = '/trial';
@@ -14,6 +15,7 @@ const WA_URL = whatsappUrl('Здравствуйте! Хочу узнать пр
 const NAV = [
   { href: '#how', label: 'Как проходит обучение' },
   { href: '#progress', label: 'Контроль прогресса' },
+  { href: '#books', label: 'Пособия' },
   { href: '#pricing', label: 'Стоимость' },
   { href: '#faq', label: 'Вопросы' },
 ];
@@ -51,6 +53,13 @@ const FAQ = [
   { q: 'Сколько стоит обучение?', a: 'Индивидуальное занятие 60 минут: 5 000 ₸. Занятие в паре: 4 000 ₸ с ученика. Цена единая, без пакетов.' },
 ];
 
+const BOOK_CARDS = [
+  { id: 'lit', href: '/posobie', cover: '/posobie/p1.jpg', tag: 'Обязательный предмет', title: '10 из 10: Математическая грамотность', price: 1990,
+    points: ['10 тем от простых к сложным, 46 страниц', 'Тест к каждой теме в Telegram, 580 заданий', 'Итоговый тест по всем темам'] },
+  { id: 'prof', href: '/posobie-profil', cover: '/posobie-profil/p1.jpg', tag: 'Профильный предмет', title: 'Профильная математика', price: 2990,
+    points: ['18 тем по спецификации НЦТ, 85 страниц', 'Тесты тем и разделов, 1800 заданий', 'Два пробных варианта по 40 заданий и итоговый тест как на ЕНТ'] },
+] as const;
+
 /* ───────── мелкие части ───────── */
 
 const TONE = {
@@ -81,7 +90,7 @@ function Header() {
           {NAV.map((l) => <a key={l.href} href={l.href} className="lp-navlink">{l.label}</a>)}
         </nav>
         <div className="hidden items-center gap-2 lg:flex">
-          <a href="/login" className="lp-navlink inline-flex items-center gap-1.5"><LogIn className="h-4 w-4" /> Войти</a>
+          {studentLoginEnabled() && <a href="/login" className="lp-navlink inline-flex items-center gap-1.5"><LogIn className="h-4 w-4" /> Войти</a>}
           <a href={TRIAL_URL} className="lp-btn lp-btn-primary !px-5 !py-2.5 !text-sm">Записаться</a>
         </div>
         <button type="button" className="lp-burger lg:hidden" aria-label={open ? 'Закрыть меню' : 'Открыть меню'} aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -91,7 +100,7 @@ function Header() {
       {open && (
         <div className="lp-mobile lg:hidden">
           {NAV.map((l) => <a key={l.href} href={l.href} onClick={() => setOpen(false)}>{l.label}</a>)}
-          <a href="/login">Войти в кабинет</a>
+          {studentLoginEnabled() && <a href="/login">Войти в кабинет</a>}
           <a href={TRIAL_URL} className="lp-btn lp-btn-primary mt-2 w-full">Записаться на пробное занятие</a>
         </div>
       )}
@@ -152,6 +161,8 @@ function Letter(props: LetterProps) {
 }
 
 export default function Landing() {
+  const [prices, setPrices] = useState<Record<string, number>>({});
+  useEffect(() => { fetch('/api/book/shop/info').then((r) => (r.ok ? r.json() : null)).then((d) => { if (d?.prices) setPrices(d.prices); }).catch(() => {}); }, []);
   return (
     <div className="lp" id="home">
       <Header />
@@ -284,6 +295,33 @@ export default function Landing() {
       </section>
 
       {/* 6. Стоимость */}
+      {/* Пособия */}
+      <section id="books" className="lp-section bg-[#EFF6FF]">
+        <div className="lp-wrap">
+          <span className="lp-eyebrow">Пособия к ЕНТ 2027</span>
+          <h2 className="lp-h2 mt-4">Готовьтесь по нашим пособиям</h2>
+          <p className="mt-3 max-w-xl text-lg text-slate-600">Теория, разбор и тренировка в PDF, а тесты в Telegram-кабинете. Оплата Kaspi, файл приходит сразу.</p>
+          <div className="mt-10 grid gap-6 md:grid-cols-2">
+            {BOOK_CARDS.map((b) => (
+              <a key={b.id} href={b.href} className="lp-card group flex flex-col gap-5 transition hover:-translate-y-0.5 sm:flex-row">
+                <img src={b.cover} alt={`Обложка: ${b.title}`} loading="lazy" className="mx-auto w-36 shrink-0 self-start rounded-xl border-2 border-[#BFDBFE] sm:mx-0 sm:w-40" />
+                <div className="flex flex-1 flex-col">
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-primary">{b.tag}</span>
+                  <h3 className="mt-1 font-display text-xl font-extrabold leading-tight text-navy">{b.title}</h3>
+                  <ul className="mt-3 grid gap-2 text-[15px] text-slate-600">
+                    {b.points.map((t) => <li key={t} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" strokeWidth={3} />{t}</li>)}
+                  </ul>
+                  <div className="mt-auto flex items-center justify-between gap-3 pt-5">
+                    <span className="font-display text-2xl font-extrabold text-navy">{(prices[b.id] ?? b.price).toLocaleString('ru-RU').replace(/ /g, ' ')} ₸</span>
+                    <span className="inline-flex items-center gap-1.5 font-display text-sm font-extrabold text-primary">Подробнее <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" /></span>
+                  </div>
+                </div>
+              </a>
+            ))}
+          </div>
+        </div>
+      </section>
+
       <section id="pricing" className="lp-section bg-white">
         <div className="lp-wrap">
           <h2 className="lp-h2 text-center">Стоимость занятий</h2>
@@ -354,7 +392,7 @@ export default function Landing() {
             <a href={WA_URL} target="_blank" rel="noreferrer" className="hover:text-primary">{WHATSAPP_DISPLAY}</a>
             <a href="https://www.instagram.com/studytask.kz/" target="_blank" rel="noreferrer" className="hover:text-primary">Instagram</a>
             <a href="https://t.me/studytaskkz" target="_blank" rel="noreferrer" className="hover:text-primary">Telegram</a>
-            <a href="/login" className="hover:text-primary">Войти</a>
+            {studentLoginEnabled() && <a href="/login" className="hover:text-primary">Войти</a>}
           </div>
           <p className="text-sm text-muted">© {new Date().getFullYear()} Study Task · Алматы</p>
         </div>
