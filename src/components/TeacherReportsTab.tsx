@@ -24,7 +24,6 @@ function ReportForm({ slot, reasons, onSubmit }: { slot: ReportSlot; reasons: Ab
   const trial = slot.trial; // пробный урок: без оценки за Д/З, вместо темы — результаты диагностики
   const topicMax = trial ? 1000 : 200;
   const autoBlocked = attendance === true && !!t && !manualTest && t.state === 'pending'; // тест важен только если ученик был
-  const picked = reasons.find((r) => r.label === reason);
 
   /* проверяем все поля сразу на месте, как на сервере; отправка уходит в фон */
   const submit = (e: React.FormEvent) => {
@@ -64,14 +63,8 @@ function ReportForm({ slot, reasons, onSubmit }: { slot: ReportSlot; reasons: Ab
           <label className="rpt-label" htmlFor={`reason-${slot.key}`}>Причина отсутствия</label>
           <select id={`reason-${slot.key}`} required value={reason} onChange={(e) => setReason(e.target.value)} className="rpt-field">
             <option value="">Выберите причину</option>
-            <optgroup label="Уважительные: урок не засчитывается">{reasons.filter((r) => !r.counted).map((r) => <option key={r.label} value={r.label}>{r.label}</option>)}</optgroup>
-            <optgroup label="Неуважительные: урок засчитывается">{reasons.filter((r) => r.counted).map((r) => <option key={r.label} value={r.label}>{r.label}</option>)}</optgroup>
+            {reasons.map((r) => <option key={r.label} value={r.label}>{r.label}</option>)}
           </select>
-          {picked && (
-            <p className={`rpt-note mt-2 ${picked.counted ? 'warn' : 'info'}`} style={{ marginTop: 8 }}>
-              {picked.counted ? 'Причина неуважительная: урок засчитается как проведённый и спишется из оплаты.' : 'Причина уважительная: урок не засчитывается и из оплаты не списывается.'}
-            </p>
-          )}
         </div>
       )}
 

@@ -656,13 +656,19 @@ function getUserSession(req) {
   return account && account.status !== 'withdrawn' ? { session, account } : null;
 }
 
+/* Каникулы ученика: progress.vacations = [{ from, to? }]. Пока последний интервал открыт (без to), ученик «на каникулах»:
+   занятия в расписании серые, отчёты по ним не требуются, оплата по ним не списывается. */
+const vacationIntervals = (account) => (Array.isArray(account?.progress?.vacations) ? account.progress.vacations : []);
+const isOnVacation = (account) => { const list = vacationIntervals(account); const last = list[list.length - 1]; return Boolean(last && last.from && !last.to); };
+const onVacationAt = (account, ms) => vacationIntervals(account).some((item) => Date.parse(item.from) <= ms && (!item.to || ms < Date.parse(item.to)));
+
 function publicAccount(account) {
   const { id, role, phone, firstName, lastName, studentClass, children = [], teacherId, status = 'active', createdAt, withdrawnAt } = account;
   const childAccounts = children.map((id) => accounts.find((entry) => entry.id === id)).filter(Boolean);
   const teacherAccount = accounts.find((entry) => entry.id === teacherId && entry.role === 'teacher');
   const parentAccount = role === 'student' ? accounts.find((entry) => entry.role === 'parent' && (entry.children || []).includes(id)) : null;
   return {
-    id, role, phone, firstName, lastName, studentClass, lessonLink: account.lessonLink || '', lessonDescription: account.lessonDescription || '', trialAccount: Boolean(account.progress?.trialAccount), status, createdAt, withdrawnAt,
+    id, role, phone, firstName, lastName, studentClass, lessonLink: account.lessonLink || '', lessonDescription: account.lessonDescription || '', trialAccount: Boolean(account.progress?.trialAccount), status, createdAt, withdrawnAt, vacation: isOnVacation(account), vacations: vacationIntervals(account),
     teacherId: teacherAccount?.id,
     teacher: teacherAccount ? { id: teacherAccount.id, firstName: teacherAccount.firstName, lastName: teacherAccount.lastName } : null,
     parent: parentAccount ? { id: parentAccount.id, firstName: parentAccount.firstName, lastName: parentAccount.lastName, phone: parentAccount.phone } : null,
@@ -1998,6 +2004,26 @@ app.post('/api/admin/accounts/:id/restore', requireAdmin, async (req, res) => {
   return res.json({ ok: true });
 });
 
+app.post('/api/admin/accounts/:id/vacation', requireAdmin, async (req, res) => {
+  await refreshAccounts();
+  const index = accounts.findIndex((entry) => entry.id === req.params.id && entry.role === 'student');
+  if (index < 0) return res.status(404).json({ error: 'Ученик не найден.' });
+  if (accounts[index].status === 'withdrawn') return res.status(409).json({ error: 'Ученик находится в разделе «Выбывшие».' });
+  if (typeof req.body?.on !== 'boolean') return res.status(400).json({ error: 'Не указано действие.' });
+  const student = accounts[index];
+  const on = req.body.on;
+  if (on === isOnVacation(student)) return res.status(409).json({ error: on ? 'Ученик уже на каникулах.' : 'Ученик уже занимается.' });
+  const nowIso = new Date().toISOString();
+  const list = [...vacationIntervals(student)];
+  if (on) list.push({ from: nowIso });
+  else list[list.length - 1] = { ...list[list.length - 1], to: nowIso };
+  const nextAccounts = [...accounts];
+  nextAccounts[index] = { ...student, progress: { ...(student.progress || {}), vacations: list } };
+  await writeAccounts(nextAccounts);
+  await recordAdminAuditSafely(req.adminSession.sub, on ? 'Ученик отправлен на каникулы' : 'Ученик возвращён с каникул', `${student.firstName} ${student.lastName}`);
+  return res.json({ ok: true, vacation: on });
+});
+
 app.get('/api/auth/session', async (req, res) => {
   await refreshAccounts();
   const user = getUserSession(req);
@@ -2012,7 +2038,7 @@ app.get('/api/auth/session', async (req, res) => {
 function teacherStudentSummary(student) {
   const teacher = accounts.find((entry) => entry.id === student.teacherId && entry.role === 'teacher');
   const parent = accounts.find((entry) => entry.role === 'parent' && (entry.children || []).includes(student.id));
-  return { id: student.id, role: 'student', firstName: student.firstName, lastName: student.lastName, studentClass: student.studentClass || '', teacher: teacher ? { firstName: teacher.firstName, lastName: teacher.lastName } : null, parent: parent ? { firstName: parent.firstName, lastName: parent.lastName } : null, createdAt: student.createdAt };
+  return { id: student.id, role: 'student', firstName: student.firstName, lastName: student.lastName, studentClass: student.studentClass || '', teacher: teacher ? { firstName: teacher.firstName, lastName: teacher.lastName } : null, parent: parent ? { firstName: parent.firstName, lastName: parent.lastName } : null, createdAt: student.createdAt, vacation: isOnVacation(student) };
 }
 
 async function getAssignedTeacherLessonSubject(req, res) {
@@ -2119,6 +2145,41 @@ app.get('/api/admin/teacher-payroll/:teacherId', requireAdmin, async (req, res) 
     rows.sort((a, b) => b.held - a.held || a.name.localeCompare(b.name, 'ru'));
     res.json({ teacher: { id: teacher.id, name: `${teacher.firstName} ${teacher.lastName}`.trim() }, month, rate: TEACHER_LESSON_RATE, activeStudents, withdrawnThisMonth, withdrawnTotal, held, hours: held, cancelled, amount: held * TEACHER_LESSON_RATE, students: rows.filter((row) => row.held || row.cancelled || !row.withdrawn) });
   } catch (error) { res.status(500).json({ error: error.message || 'Не удалось посчитать зарплату.' }); }
+});
+
+/* Вознаграждение преподавателя: проведённые занятия за месяц × ставка; пробные уроки бесплатны.
+   Для каждой даты+времени учитывается последняя отметка. Преподавателю не раскрывается, какие причины отмены оплачиваются. */
+app.get('/api/teacher/reward', async (req, res) => {
+  await refreshAccounts();
+  const user = getUserSession(req);
+  if (!user || user.account.role !== 'teacher') return res.status(403).json({ error: 'Вознаграждение доступно только преподавателю.' });
+  try {
+    const teacher = user.account;
+    const nowAstana = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString();
+    const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(req.query.month || '')) ? String(req.query.month) : nowAstana.slice(0, 7);
+    const subjects = accounts.filter((account) => account.role === 'student' && account.teacherId === teacher.id)
+      .map((student) => ({ id: student.id, name: `${student.firstName} ${student.lastName}`.trim(), studentClass: student.studentClass || '', trial: false }));
+    for (const trial of await readTrialLessons()) {
+      if (trial.teacherId === teacher.id) subjects.push({ id: trial.id, name: `${trial.firstName || ''} ${trial.lastName || ''}`.trim() || 'Пробный урок', studentClass: trial.studentClass || '', trial: true });
+    }
+    const lessons = [];
+    for (const subject of subjects) {
+      const latest = new Map();
+      for (const entry of await readStudentLessonHistory(subject.id)) {
+        if (typeof entry.attendance !== 'boolean' || !entry.date || !entry.time || !String(entry.date).startsWith(month)) continue;
+        const key = `${entry.date}T${entry.time}`;
+        const known = latest.get(key);
+        if (!known || String(entry.createdAt || '') > String(known.createdAt || '')) latest.set(key, entry);
+      }
+      for (const [key, entry] of latest) {
+        const paid = !subject.trial && (entry.attendance === true || entry.counted === true);
+        lessons.push({ id: `${subject.id}|${key}`, date: entry.date, time: entry.time, studentName: subject.name, studentClass: subject.studentClass, trial: subject.trial, attended: entry.attendance === true, reason: entry.attendance === false ? String(entry.attendanceReason || '') : '', amount: paid ? TEACHER_LESSON_RATE : 0 });
+      }
+    }
+    lessons.sort((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`));
+    const held = lessons.filter((lesson) => lesson.amount > 0).length;
+    res.json({ month, rate: TEACHER_LESSON_RATE, held, hours: held, trials: lessons.filter((lesson) => lesson.trial && lesson.attended).length, amount: held * TEACHER_LESSON_RATE, lessons });
+  } catch (error) { console.error(error); res.status(500).json({ error: 'Не удалось загрузить вознаграждение.' }); }
 });
 
 /* ───── Привязка аккаунта преподавателя к админу (сайт и Telegram Mini App) ───── */
@@ -3017,6 +3078,7 @@ async function collectReportSlots(teacherId, nowMs = Date.now()) {
       if (weekdayOfDateKey(date) !== lesson.day) continue;
       const start = lessonStartAt(date, lesson.hour);
       if (startedAt && start.getTime() < startedAt) continue;
+      if (onVacationAt(student, start.getTime())) continue; // ученик на каникулах: занятия не проводятся, отчёт не нужен
       candidates.push({ subjectId: student.id, studentName: personName(student), studentClass: student.studentClass || '', lessonId: lesson.id, date, hour: lesson.hour, start, trial: false });
     }
   }
@@ -3052,7 +3114,7 @@ app.get('/api/teacher/reports', async (req, res) => {
   await refreshAccounts();
   const user = getUserSession(req);
   if (!user || user.account.role !== 'teacher') return res.status(403).json({ error: 'Отчёты доступны только преподавателю.' });
-  try { return res.json({ pending: await collectReportSlots(user.account.id), absenceReasons: REPORT_ABSENCE_REASONS, serverNow: Date.now() }); }
+  try { return res.json({ pending: await collectReportSlots(user.account.id), absenceReasons: REPORT_ABSENCE_REASONS.map((r) => ({ label: r.label, counted: false })), serverNow: Date.now() }); }
   catch (error) { console.error(error); return res.status(500).json({ error: 'Не удалось загрузить отчёты.' }); }
 });
 

@@ -2,13 +2,13 @@ import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'reac
 import ProfitHistoryModal from './ProfitHistoryModal';
 import { AlertTriangle, BarChart3, CalendarDays, CircleDollarSign, Gauge, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
 
-export type PayStudent = { id: string; firstName: string; lastName: string; studentClass?: string; status?: 'active' | 'withdrawn'; teacher?: { firstName: string; lastName: string } | null };
+export type PayStudent = { id: string; firstName: string; lastName: string; studentClass?: string; status?: 'active' | 'withdrawn'; vacation?: boolean; vacations?: { from: string; to?: string }[]; teacher?: { firstName: string; lastName: string } | null };
 export type PayLesson = { id: string; kind?: 'block'; studentId?: string; teacherId: string; day: number; hour: number; since?: string };
 /** Убранный или перенесённый слот расписания: нужен, чтобы смена плана не меняла уже проведённые занятия. */
 export type PayHistory = { studentId: string; day: number; hour: number; since?: string; until: string };
 type Payment = { id: string; studentId: string; lessons: number; amount: number; perLesson: number; paidAt: string; note: string; createdAt: string };
 type Field = 'lessons' | 'amount' | 'per';
-type Level = 'over' | 'soon' | 'ok' | 'none' | 'noschedule';
+type Level = 'over' | 'soon' | 'ok' | 'none' | 'noschedule' | 'vacation';
 
 const TZ = 'Asia/Almaty';
 const DAY_MS = 86400000;
@@ -40,12 +40,12 @@ const spanOf = (item: { day: number; hour: number; since?: string; until?: strin
 const spanActive = (span: Span, dayMs: number) => { const start = dayMs + span.hour * 3600000; return (span.from === null || start >= span.from) && (span.to === null || start < span.to); };
 
 /** Сколько занятий уже закончилось с даты `from` до сейчас; каждое считается по расписанию, действовавшему в тот момент (а не по текущему). */
-function countHeld(spans: Span[], from: string, today: string, hourNow: number) {
+function countHeld(spans: Span[], from: string, today: string, hourNow: number, vac: { from: number; to: number | null }[] = []) {
   const start = parseDay(from); const end = parseDay(today);
   let held = 0;
   for (let ms = start; ms <= end; ms += DAY_MS) {
     const wd = weekdayOf(ms);
-    for (const span of spans) if (span.day === wd && spanActive(span, ms) && (ms < end || span.hour + 1 <= hourNow)) held += 1;
+    for (const span of spans) if (span.day === wd && spanActive(span, ms) && (ms < end || span.hour + 1 <= hourNow) && !vac.some((v) => ms + span.hour * 3600000 >= v.from && (v.to === null || ms + span.hour * 3600000 < v.to))) held += 1;
   }
   return held;
 }
@@ -95,6 +95,7 @@ const LEVEL_UI: Record<Level, { label: string; badge: string; bar: string; row: 
   ok: { label: 'Оплачено', badge: 'bg-emerald-100 text-emerald-700', bar: 'border-l-emerald-500', row: '' },
   none: { label: 'Нет оплат', badge: 'bg-slate-200 text-slate-700', bar: 'border-l-slate-300', row: '' },
   noschedule: { label: 'Нет в расписании', badge: 'bg-slate-200 text-slate-700', bar: 'border-l-slate-300', row: '' },
+  vacation: { label: 'На каникулах', badge: 'bg-slate-300 text-slate-700', bar: 'border-l-slate-400', row: 'bg-slate-100 opacity-70' },
 };
 
 async function readJson(response: Response) { try { return await response.json(); } catch { return {}; } }
@@ -196,22 +197,24 @@ export default function AdminPayments({ students, lessons, history = [], teacher
         if (!spans.some((span) => span.day === weekdayOf(parseDay(entry.date)) && span.hour === hour && spanActive(span, parseDay(entry.date)))) return false;
         return entry.date < now.today || hour + 1 <= now.hour;
       }).length : 0;
-      const auto = list.length ? Math.max(0, countHeld(spans, list[0].paidAt, now.today, now.hour) - cancelled) : 0;
+      const vac = (student.vacations || []).map((item) => ({ from: localMs(item.from) as number, to: localMs(item.to) }));
+      const auto = list.length ? Math.max(0, countHeld(spans, list[0].paidAt, now.today, now.hour, vac) - cancelled) : 0;
       const delta = adjust[student.id] || 0;
       const held = list.length ? Math.max(0, auto + delta) : 0;
       const remaining = paid - held;
       let left = held;
       for (const payment of list) { const take = Math.min(payment.lessons, Math.max(0, left)); used.set(payment.id, take); left -= take; }
-      const ends = list.length && perWeek ? exhaustDate(slots, remaining, now.today, now.hour) : null;
+      const ends = list.length && perWeek && !student.vacation ? exhaustDate(slots, remaining, now.today, now.hour) : null;
       const daysLeft = ends ? Math.round((parseDay(ends) - parseDay(now.today)) / DAY_MS) : null;
       let level: Level = 'ok';
       if (!list.length) level = 'none';
       else if (remaining <= 0) level = 'over';
       else if (!perWeek) level = 'noschedule';
       else if (remaining <= SOON_LESSONS || (daysLeft !== null && daysLeft <= SOON_DAYS)) level = 'soon';
+      if (student.vacation) level = 'vacation'; // на каникулах баланс не списывается и «оплата» не требуется
       return { student, slots, perWeek, paid, held, auto, cancelled, delta, remaining, ends, level, last: list.length ? list[list.length - 1] : null };
     });
-    const rank: Record<Level, number> = { over: 0, soon: 1, none: 2, noschedule: 3, ok: 4 };
+    const rank: Record<Level, number> = { over: 0, soon: 1, none: 2, noschedule: 3, ok: 4, vacation: 5 };
     rows.sort((a, b) => rank[a.level] - rank[b.level] || a.remaining - b.remaining || `${a.student.firstName} ${a.student.lastName}`.localeCompare(`${b.student.firstName} ${b.student.lastName}`, 'ru'));
 
     const todayMs = parseDay(now.today);
