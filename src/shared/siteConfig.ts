@@ -8,15 +8,13 @@ const KEYS = { admin: 'study_task_admin_login_path', teacher: 'study_task_teache
 export const loginPage = () => cfg().page;
 export const studentLoginEnabled = () => cfg().student;
 
-/** На странице входа запоминаем её адрес на этом устройстве, чтобы после выхода или окончания сеанса вернуть туда же. */
+/** Секретные адреса входа больше не запоминаются на устройстве: иначе /admin и /teacher сами уводили бы на них. Заодно чистим то, что запомнили раньше. */
 export function rememberLoginPath() {
-  const { page, path } = cfg();
-  if (!page || !path) return;
-  try { localStorage.setItem(page === 'admin_login' ? KEYS.admin : KEYS.teacher, path); } catch { /* приватный режим: ничего страшного */ }
+  try { localStorage.removeItem(KEYS.admin); localStorage.removeItem(KEYS.teacher); } catch { /* приватный режим: ничего страшного */ }
 }
 
-/** Куда вести человека на вход. Секретные адреса нигде не зашиты, поэтому на новом устройстве это главная страница. */
+/** Куда вести человека на вход. Секретные адреса нигде не зашиты и не запоминаются: после выхода или окончания сеанса открывается лендинг, а в админку и кабинет учителя заходят по своей ссылке. */
 export function loginPath(role: 'student' | 'teacher' | 'admin'): string {
   if (role === 'student') return studentLoginEnabled() ? '/login' : '/';
-  try { return localStorage.getItem(role === 'admin' ? KEYS.admin : KEYS.teacher) || '/'; } catch { return '/'; }
+  return '/';
 }
