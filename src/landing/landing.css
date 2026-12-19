@@ -72,3 +72,25 @@ html:has(.lp) { scroll-behavior: smooth; }
 /* финальный призыв */
 .lp-cta { text-align: center; border-radius: 32px; padding: 56px 24px; background: linear-gradient(160deg, #0A1236, #1D3A9A); box-shadow: 0 10px 0 #0A1236; }
 @media (min-width: 640px) { .lp-cta { padding: 72px 40px; } }
+
+/* страница пробного урока (/trial) */
+.lp-trial-hero { min-height: calc(100vh - 68px); }
+.lp-field { display: block; }
+.lp-field > span { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; color: #475569; }
+.lp-input { width: 100%; min-height: 52px; padding: 0 16px; background: #fff; color: #172554; border: 2px solid #BFDBFE; border-radius: 14px; font: 500 17px 'Golos Text', ui-sans-serif, system-ui, sans-serif; outline: 0; transition: border-color .15s, box-shadow .15s; }
+.lp-input::placeholder { color: #94A3B8; }
+.lp-input:focus { border-color: #2563EB; box-shadow: 0 3px 0 #93C5FD; }
+.lp-input[aria-invalid="true"], .lp-input.invalid { border-color: #DC2626; }
+.lp-seg { display: grid; gap: 8px; }
+.lp-seg button { min-height: 46px; border: 2px solid #BFDBFE; border-radius: 14px; background: #fff; color: #172554; font-family: var(--font-display); font-weight: 800; font-size: 16px; box-shadow: 0 3px 0 #93C5FD; transition: transform .1s, background .15s, color .15s, box-shadow .1s; }
+.lp-seg button:hover { background: #EFF6FF; }
+.lp-seg button:active { transform: translateY(2px); box-shadow: 0 1px 0 #93C5FD; }
+.lp-seg button.on { background: #2563EB; border-color: #2563EB; color: #fff; box-shadow: 0 3px 0 #1D4ED8; }
+.lp-seg button:focus-visible { outline: 3px solid rgba(37, 99, 235, .45); outline-offset: 2px; }
+.lp-error { border: 2px solid #FECACA; background: #FEF2F2; color: #B91C1C; border-radius: 14px; padding: 10px 14px; font-weight: 600; font-size: 14px; }
+.lp-btn:disabled { opacity: .65; cursor: default; }
+@keyframes lp-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes lp-pop { 0% { transform: scale(.4); opacity: 0; } 70% { transform: scale(1.12); } 100% { transform: scale(1); opacity: 1; } }
+.lp-rise { animation: lp-rise .6s cubic-bezier(.2, .7, .2, 1) both; }
+.lp-pop { animation: lp-pop .55s cubic-bezier(.2, .8, .3, 1) both; }
+@media (prefers-reduced-motion: reduce) { .lp-rise, .lp-pop { animation: none; } }

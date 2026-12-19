@@ -541,6 +541,9 @@ export function UserPortalPage({ expectedRole, embedded }: { expectedRole: 'stud
   const studentTestDeadlinePassed = Boolean(studentTest && (studentTest.status === 'expired' || (studentTest.deadlineAt && nowTick.getTime() >= Date.parse(studentTest.deadlineAt))));
   const levelXpRequired = studentLevel * 100;
   const levelProgress = Math.min(100, Math.max(0, (studentXp / levelXpRequired) * 100));
+  /* Личный кабинет не рисуем, пока сервер не подтвердил вход (без «мигания» оболочки). */
+  if (!embedded && !portal) return <div className="min-h-screen bg-white" aria-busy="true" />;
+
   return (
     <div className={`portal-dashboard min-h-screen bg-primary-light text-foreground ${portalDarkTheme ? 'portal-theme-dark' : ''}`}>
       {isStudentRole() ? (
@@ -1152,6 +1155,9 @@ export function AdminDashboardPage() {
   };
 
   const roleIcon = (role: AccountRole) => role === 'student' ? <GraduationCap className="h-5 w-5" /> : role === 'parent' ? <Users className="h-5 w-5" /> : <BriefcaseBusiness className="h-5 w-5" />;
+
+  /* Пока сервер не подтвердил сессию, интерфейс админки не показываем вообще (без «мигания»). */
+  if (!authorized) return <div className="min-h-screen bg-white" aria-busy="true" />;
 
   return (
     <main className={`admin-dashboard min-h-screen bg-primary-light text-foreground ${darkTheme ? 'theme-dark' : ''}`}>
